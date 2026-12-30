@@ -899,6 +899,7 @@
         ${tab('content', 'المحتوى', 0)}
         ${tab('students', 'الطلاب', 0)}
         ${tab('weekly', 'التقرير', 0)}
+        <button type="button" role="tab" class="sup-tab" data-act="goto-screen" aria-selected="false">الشاشة</button>
         ${tab('settings', 'الإعدادات', 0)}
       </nav>
 
@@ -1759,6 +1760,7 @@ ${rows}
         bulkRejectIds = [];
         renderSupervisor();
         break;
+      case 'goto-screen': showView('screen'); break;
       case 'edit-mission': startEditMission(id); break;
       case 'del-mission':
         if (window.confirm('نحذف هذه المهمة القديمة من القوائم؟ إجابات الطلاب عليها بتضل بسجلهم.')) actSup('POST', `/api/missions/${encodeURIComponent(id)}/delete`);
