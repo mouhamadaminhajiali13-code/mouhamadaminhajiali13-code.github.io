@@ -1,0 +1,1542 @@
+/* DOMINOS UNIVERSE — نموذج تجريبي (البيانات على السيرفر وتشترك بين كل الأجهزة) */
+(() => {
+  'use strict';
+
+  const TOKEN_KEY = 'du_student_token';
+  const SUP_KEY = 'du_sup_token';
+  // الصفحات الثابتة على GitHub (github.io) تكلّم نفس السيرفر على freebuff.site
+  const API_BASE = /(^|\.)github\.io$/.test(location.hostname) ? 'https://dominos-universe-dbi9o1.freebuff.site' : '';
+  const POLL_MS = 4000;
+  const BEST_LIMIT = 3;
+  const ROTATE_MS = 9000;
+  const YEARS = ['السنة الأولى', 'السنة الثانية', 'السنة الثالثة', 'السنة الرابعة', 'السنة الخامسة'];
+  // صفحة المشرف والشاشة الخاصة (/admin) منفصلة عن صفحة الطالب (/)
+  const IS_ADMIN = document.body.dataset.admin === '1' || /^\/admin(\.html)?\/?$/.test(location.pathname);
+
+  const LEVELS = [
+    { min: 0,   name: 'الحجر الأول' },
+    { min: 50,  name: 'أول دفعة' },
+    { min: 150, name: 'سلسلة' },
+    { min: 300, name: 'سقوط متسلسل' },
+    { min: 600, name: 'الدومينو الكبير' },
+  ];
+
+  const TYPES = {
+    think:     { ar: 'تفكير', sub: 'حل مشكلة أو لغز' },
+    decide:    { ar: 'قرار',  sub: 'ماذا لو؟' },
+    create:    { ar: 'إبداع', sub: 'فكرة أو تصميم' },
+    community: { ar: 'مجتمع', sub: 'تعاون ومبادرة' },
+  };
+
+  // خيارات زر اقتراح المهمة: المادة والمستوى
+  const AI_SUBJECTS = ['فيزياء', 'كيمياء', 'رياضيات', 'أحياء', 'حاسوب وهندسة', 'طب وعلوم صحية', 'اقتصاد وإدارة', 'لغة عربية', 'لغة إنجليزية', 'مهارات جامعية وحياة يومية'];
+
+  const PIPS = {
+    1: [[.5, .5]],
+    2: [[.28, .28], [.72, .72]],
+    3: [[.28, .28], [.5, .5], [.72, .72]],
+    4: [[.28, .28], [.72, .28], [.28, .72], [.72, .72]],
+    5: [[.28, .28], [.72, .28], [.5, .5], [.28, .72], [.72, .72]],
+    6: [[.3, .26], [.7, .26], [.3, .5], [.7, .5], [.3, .74], [.7, .74]],
+  };
+
+  // ---------- helpers ----------
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const uid = () => 'x' + Math.random().toString(36).slice(2, 8);
+  const pad = (n) => String(n).padStart(2, '0');
+
+  function dominoSVG(a, b = 0, cls = '') {
+    const dots = (n, y0) => (PIPS[n] || []).map(([x, y]) =>
+      `<circle cx="${(4 + x * 32).toFixed(1)}" cy="${(y0 + y * 26).toFixed(1)}" r="3.1"/>`).join('');
+    return `<svg class="dom ${cls}" viewBox="0 0 40 64" aria-hidden="true">` +
+      `<rect x="2" y="2" width="36" height="60" rx="7"/>` +
+      `<line x1="7" y1="32" x2="33" y2="32"/>` +
+      `<g>${dots(a, 4)}${dots(b, 34)}</g></svg>`;
+  }
+
+  function nextThursday() {
+    const d = new Date();
+    const add = (4 - d.getDay() + 7) % 7;
+    d.setDate(d.getDate() + add);
+    d.setHours(23, 59, 0, 0);
+    if (d.getTime() <= Date.now()) d.setDate(d.getDate() + 7);
+    return d.getTime();
+  }
+
+  // ---------- data (server: قاعدة بيانات مشتركة بين كل الأجهزة) ----------
+  let ME = '';
+  let state = null;      // حالة عامة + بيانات الطالب الحالي (لو مسجّل دخول)
+  let sup = null;        // حالة المشرف (كل الإجابات) — بس بعد كلمة السر
+  let studentToken = '';
+  let supToken = '';
+  let authMode = 'login';
+  let view = IS_ADMIN ? 'supervisor' : 'student';
+  let screenIndex = 0;
+  let screenPaused = false;
+  let screenTimer = null;
+  let rejectId = null;
+  let reportId = null;
+  let draft = { missionId: null, text: '', choice: null };
+  let pendingState = null;
+  let pendingSup = null;
+  let supTab = 'review';          // تبويب لوحة المشرف: review | reports | missions | content | settings
+  let annEditId = null;           // إعلان قيد التعديل
+  let rejOpen = false;            // قائمة المرفوضة مفتوحة
+  let apprFilter = { mission: '', q: '' };
+  const MISSION_DRAFT_KEY = 'du_mission_draft_v1';
+  const AI_HISTORY_KEY = 'du_ai_history_v1';
+  let polling = false;
+
+  async function api(method, path, body, useSup = false) {
+    const headers = { 'content-type': 'application/json' };
+    const token = useSup ? supToken : studentToken;
+    if (token) headers['x-session'] = token;
+    const res = await fetch(API_BASE + path, {
+      method, headers, cache: 'no-store',
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    let data = {};
+    try { data = await res.json(); } catch (e) { /* ignore */ }
+    if (!res.ok) {
+      const err = new Error(data.error || 'صار خطأ. جرّب مرة ثانية.');
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  }
+
+  function clearStudentSession() {
+    studentToken = '';
+    authMode = 'login';
+    try { localStorage.removeItem(TOKEN_KEY); } catch (e) { /* ignore */ }
+  }
+
+  function clearSupSession() {
+    supToken = '';
+    sup = null;
+    pendingSup = null;
+    try { sessionStorage.removeItem(SUP_KEY); } catch (e) { /* ignore */ }
+  }
+
+  // خروج المشرف أو انتهاء جلسته → الرجوع لصفحة الطالب وإخفاء التبويبات
+  function leaveSup() {
+    clearSupSession();
+    renderAll();
+    showView('student');
+  }
+
+  function applyState(next) {
+    state = next;
+    if (studentToken && !state.student) clearStudentSession();
+    ME = state.student ? state.student.id : '';
+    renderAll();
+  }
+
+  async function loadPublic() {
+    const d = await api('GET', '/api/state');
+    pendingState = null;
+    applyState(d);
+    return d;
+  }
+
+  async function refreshPublic() {
+    try { await loadPublic(); } catch (e) { /* ignore */ }
+  }
+
+  async function act(method, path, body) {
+    try {
+      const r = await api(method, path, body);
+      pendingState = null;
+      applyState(r.state);
+      if (r.message) toast(r.message);
+      return true;
+    } catch (e) {
+      if (e.status === 401 && studentToken) {
+        clearStudentSession();
+        await refreshPublic();
+        toast('انتهت جلستك. سجّل الدخول من جديد.');
+        return false;
+      }
+      toast(e.message || 'صار خطأ. جرّب مرة ثانية.');
+      return false;
+    }
+  }
+
+  async function actSup(method, path, body) {
+    try {
+      const r = await api(method, path, body, true);
+      pendingSup = null;
+      if (r.sup) sup = r.sup;
+      renderAll();
+      if (r.message) toast(r.message);
+      await refreshPublic();
+      return true;
+    } catch (e) {
+      if (e.status === 401) {
+        leaveSup();
+        toast('انتهت جلسة المشرف. ادخل كلمة السر من جديد.');
+        return false;
+      }
+      toast(e.message || 'صار خطأ. جرّب مرة ثانية.');
+      return false;
+    }
+  }
+
+  function isTypingElsewhere() {
+    const a = document.activeElement;
+    return !!(a && ['INPUT', 'TEXTAREA', 'SELECT'].includes(a.tagName) && !a.closest('.answer-box'));
+  }
+
+  // يجيب آخر البيانات من السيرفر كل بضع ثوانٍ حتى تشترك الأجهزة
+  // ما نطلب شي والتنبويب مخفي (توفير بطارية وإنترنت على الهاتف)
+  async function poll() {
+    if (polling || !state || document.hidden) return;
+    if (pendingState) {
+      if (isTypingElsewhere()) return;
+      const n = pendingState;
+      pendingState = null;
+      applyState(n);
+      return;
+    }
+    if (pendingSup) {
+      if (isTypingElsewhere()) return;
+      const n = pendingSup;
+      pendingSup = null;
+      sup = n;
+      renderAll();
+      return;
+    }
+    polling = true;
+    try {
+      const res = await fetch(API_BASE + '/api/state', { headers: studentToken ? { 'x-session': studentToken } : {}, cache: 'no-store' });
+      if (res.ok) {
+        const d = await res.json();
+        if (d.rev !== state.rev) {
+          if (isTypingElsewhere()) pendingState = d;
+          else applyState(d);
+        }
+      }
+      if (IS_ADMIN && supToken && view === 'supervisor') {
+        const r2 = await fetch(API_BASE + '/api/supervisor/state', { headers: { 'x-session': supToken }, cache: 'no-store' });
+        if (r2.status === 401) {
+          leaveSup();
+        } else if (r2.ok) {
+          const d2 = await r2.json();
+          if (!sup || d2.rev !== sup.rev) {
+            if (isTypingElsewhere()) pendingSup = d2;
+            else { sup = d2; renderAll(); }
+          }
+        }
+      }
+    } catch (e) { /* ignore */ }
+    polling = false;
+  }
+
+  const mission = (id) => state.missions.find((m) => m.id === id);
+  const currentMission = () => state.missions.find((m) => m.state === 'open') || null;
+  const closedMissions = () => state.missions.filter((m) => m.state === 'closed').sort((a, b) => b.closesAt - a.closesAt);
+  const xpBase = (m) => m.difficulty * 10;
+  const choiceLabel = (m, id) => (m && m.options ? (m.options.find((o) => o.id === id) || {}).label || '' : '');
+
+  function levelOf(xp) {
+    let i = 0;
+    for (let k = 0; k < LEVELS.length; k++) if (xp >= LEVELS[k].min) i = k;
+    return i;
+  }
+
+  function fmtWhen(ms) {
+    try {
+      return new Date(ms).toLocaleString('ar', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+    } catch (e) { return new Date(ms).toLocaleString(); }
+  }
+
+  function fmtLeft(ms) {
+    if (ms <= 0) return 'انتهى الوقت';
+    const s = Math.floor(ms / 1000);
+    const d = Math.floor(s / 86400);
+    const h = Math.floor((s % 86400) / 3600);
+    const mi = Math.floor((s % 3600) / 60);
+    const se = s % 60;
+    if (d > 0) return `${d} يوم و${h} ساعة`;
+    return `${pad(h)}:${pad(mi)}:${pad(se)}`;
+  }
+
+  function tickCountdowns() {
+    $$('[data-countdown]').forEach((el) => {
+      const m = mission(el.dataset.countdown);
+      if (!m) return;
+      const left = m.state === 'open' ? m.closesAt - Date.now() : -1;
+      el.textContent = left > 0 ? fmtLeft(left) : 'انتهى الوقت';
+    });
+  }
+
+  let toastTimer = null;
+  function toast(msg, ms = 3600) {
+    const el = $('#toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), ms);
+  }
+
+  // ---------- STUDENT ----------
+  function statusPill(sub) {
+    if (sub.state === 'pending') return '<span class="pill warn">بانتظار المراجعة</span>';
+    if (sub.state === 'approved') {
+      return '<span class="pill ok">معتمدة</span>' + (sub.best ? ' <span class="pill gold">اختيار المشرفين</span>' : '');
+    }
+    return '<span class="pill bad">مرفوضة</span>';
+  }
+
+  function submissionCard(sub, showTitle) {
+    const m = mission(sub.missionId);
+    return `<div class="sub-card">
+      <div class="sub-head">
+        ${showTitle && m ? `<b>${esc(m.title)}</b>` : ''}
+        <span class="sub-state">${statusPill(sub)}</span>
+      </div>
+      <p class="sub-body">${esc(sub.content)}</p>
+      ${sub.state === 'rejected' && sub.reason ? `<p class="sub-reason"><b>سبب الرفض:</b> ${esc(sub.reason)}</p>` : ''}
+      ${sub.state === 'pending' ? '<p class="sub-note">إجابتك عند المشرف. ما تظهر على الشاشة قبل ما يعتمدها.</p>' : ''}
+    </div>`;
+  }
+
+  function answerForm(m) {
+    if (m.format === 'choice') {
+      const opts = m.options.map((o) =>
+        `<label class="opt"><input type="radio" name="choice" value="${o.id}" required><span>${esc(o.label)}</span></label>`).join('');
+      return `<form class="card answer-box" id="answer-form">
+        <h3>إجابتك</h3>
+        <fieldset class="opts"><legend class="sr-only">اختر قراراً</legend>${opts}</fieldset>
+        <label class="lbl" for="answer-text">برّر اختيارك بجملة</label>
+        <textarea id="answer-text" name="text" rows="2" maxlength="200" required placeholder="ليش هذا القرار؟"></textarea>
+        <div class="answer-foot"><span class="counter" data-counter>0 / 200</span><button class="btn primary" type="submit">أرسل إجابتي</button></div>
+      </form>`;
+    }
+    return `<form class="card answer-box" id="answer-form">
+      <h3>إجابتك</h3>
+      <label class="lbl" for="answer-text">اكتب إجابتك</label>
+      <textarea id="answer-text" name="text" rows="4" maxlength="${m.maxLen}" required placeholder="جملتان أو ثلاث تكفي…"></textarea>
+      <div class="answer-foot"><span class="counter" data-counter>0 / ${m.maxLen}</span><button class="btn primary" type="submit">أرسل إجابتي</button></div>
+    </form>`;
+  }
+
+  function bindAnswerForm(cur) {
+    const form = $('#answer-form');
+    if (!form) return;
+    const ta = $('#answer-text', form);
+    const counter = $('[data-counter]', form);
+    const max = cur.maxLen || 200;
+    const keepDraft = () => {
+      const c = form.querySelector('input[name="choice"]:checked');
+      draft = { missionId: cur.id, text: ta.value, choice: c ? c.value : null };
+    };
+    const upd = () => { if (counter) counter.textContent = `${ta.value.length} / ${max}`; };
+    if (draft.missionId === cur.id) {
+      ta.value = draft.text || '';
+      if (draft.choice) {
+        const c = form.querySelector(`input[name="choice"][value="${draft.choice}"]`);
+        if (c) c.checked = true;
+      }
+    }
+    ta.addEventListener('input', () => { keepDraft(); upd(); });
+    $$('input[name="choice"]', form).forEach((r) => r.addEventListener('change', keepDraft));
+    upd();
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!ta.value.trim()) return;
+      const choiceEl = form.querySelector('input[name="choice"]:checked');
+      if (cur.format === 'choice' && !choiceEl) { toast('اختر قراراً أولاً.'); return; }
+      const btn = form.querySelector('button[type="submit"]');
+      if (btn) btn.disabled = true;
+      const ok = await act('POST', '/api/submissions', {
+        missionId: cur.id, content: ta.value.trim(), choice: choiceEl ? choiceEl.value : null,
+      });
+      if (ok) draft = { missionId: null, text: '', choice: null };
+      else if (btn) btn.disabled = false;
+    });
+  }
+
+  // ---------- STUDENT: تسجيل الدخول ----------
+  async function logoutStudent() {
+    try { await api('POST', '/api/auth/logout'); } catch (e) { /* ignore */ }
+    clearStudentSession();
+    draft = { missionId: null, text: '', choice: null };
+    await refreshPublic();
+    toast('خرجت من حسابك.');
+  }
+
+  function bindAuthForm(login) {
+    const form = $('#auth-form');
+    if (!form) return;
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const alias = form.alias.value.trim();
+      const pin = form.pin.value.trim();
+      if (alias.length < 2 || alias.length > 20) { toast('الاسم المستعار لازم يكون بين حرفين و20 حرفاً.'); return; }
+      if (!/^\d{4,6}$/.test(pin)) { toast('الرمز لازم يكون من 4 إلى 6 أرقام.'); return; }
+      const body = { alias, pin };
+      if (!login) {
+        const major = form.major.value.trim();
+        const pin2 = form.pin2.value.trim();
+        if (major.length < 2 || major.length > 30) { toast('اكتب تخصصك.'); return; }
+        if (pin2 !== pin) { toast('الرمزين مش متطابقين.'); return; }
+        body.major = major;
+        body.year = form.year.value;
+      }
+      const btn = form.querySelector('button[type="submit"]');
+      if (btn) btn.disabled = true;
+      try {
+        const r = await api('POST', login ? '/api/auth/login' : '/api/auth/register', body);
+        studentToken = r.token;
+        try { localStorage.setItem(TOKEN_KEY, studentToken); } catch (e) { /* ignore */ }
+        draft = { missionId: null, text: '', choice: null };
+        pendingState = null;
+        if (r.state) applyState(r.state); else await loadPublic();
+        toast(login ? `أهلاً ${r.student.alias}` : `أهلاً ${r.student.alias}. حسابك جاهز، احفظ اسمك ورمزك للدخول من هاتف ثاني.`);
+      } catch (err) {
+        toast(err.message || 'صار خطأ. جرّب مرة ثانية.');
+        if (btn) btn.disabled = false;
+      }
+    });
+  }
+
+  function renderStudentAuth() {
+    const login = authMode === 'login';
+    const yearsOpts = YEARS.map((y) => `<option value="${y}">${y}</option>`).join('');
+    $('#view-student').innerHTML = `
+      <div class="auth-wrap">
+        <section class="card auth-card">
+          <h1 class="page-title">${login ? 'سجّل دخولك' : 'اعمل حساباً جديداً'}</h1>
+          <p class="page-lead" style="margin:0">${login
+            ? 'ادخل باسمك المستعار ورمزك السري. نفس الاسم والرمز يفتحوا حسابك من أي هاتف.'
+            : 'اختار اسماً مستعاراً ورمزاً سرياً من 4 إلى 6 أرقام. الاسم المستعار هو اللي يظهر على الشاشة، والرمز بتحتاجه للدخول من هاتف ثاني.'}</p>
+          <form id="auth-form" class="auth-form" novalidate>
+            <label class="lbl" for="auth-alias">الاسم المستعار</label>
+            <input type="text" id="auth-alias" name="alias" maxlength="20" minlength="2" required autocomplete="username" placeholder="مثال: قمر">
+            ${login ? '' : `
+            <label class="lbl" for="auth-major">تخصصك</label>
+            <input type="text" id="auth-major" name="major" maxlength="30" minlength="2" required placeholder="مثال: فيزياء">
+            <label class="lbl" for="auth-year">سنتك الدراسية</label>
+            <select id="auth-year" name="year">${yearsOpts}</select>`}
+            <label class="lbl" for="auth-pin">الرمز السري</label>
+            <input type="password" id="auth-pin" name="pin" inputmode="numeric" maxlength="6" required autocomplete="${login ? 'current-password' : 'new-password'}" placeholder="من 4 إلى 6 أرقام">
+            ${login ? '' : `
+            <label class="lbl" for="auth-pin2">أعد كتابة الرمز</label>
+            <input type="password" id="auth-pin2" name="pin2" inputmode="numeric" maxlength="6" required placeholder="نفس الرمز مرة ثانية">`}
+            <button class="btn primary" type="submit">${login ? 'دخول' : 'سجّلني وابدأ'}</button>
+          </form>
+          <p class="auth-switch">${login ? 'ما عندك حساب بعد؟' : 'عندك حساب من قبل؟'}
+            <button type="button" class="link-btn" data-act="auth-switch">${login ? 'اعمل حساباً جديداً' : 'سجّل دخولك'}</button></p>
+        </section>
+      </div>`;
+    bindAuthForm(login);
+  }
+
+  function renderStudent() {
+    if (!state) return;
+    if (!studentToken || !state.student) { renderStudentAuth(); return; }
+    const s = state.student;
+    const li = levelOf(s.xp);
+    const lv = LEVELS[li];
+    const nx = LEVELS[li + 1];
+    const pct = nx ? Math.min(100, Math.round(((s.xp - lv.min) / (nx.min - lv.min)) * 100)) : 100;
+    const nextText = nx ? `بعدك ${nx.min - s.xp} نقطة على «${nx.name}»` : 'وصلت لأعلى مستوى';
+    const cur = currentMission();
+    const expired = cur ? Date.now() > cur.closesAt : false;
+    const mine = state.submissions.filter((x) => x.authorId === ME).sort((a, b) => b.at - a.at);
+    const myCur = cur ? mine.find((x) => x.missionId === cur.id) : null;
+
+    let missionHTML = '';
+    if (!cur) {
+      missionHTML = '<div class="card"><p class="muted" style="margin:0">ما في مهمة مفتوحة حالياً. انتظر المهمة الجاية.</p></div>';
+    } else {
+      const t = TYPES[cur.type];
+      missionHTML = `<article class="mission-tile">
+        <div class="mt-side">
+          <span class="mt-type">${t.ar}</span>
+          <span class="pips" aria-label="الصعوبة ${cur.difficulty} من 3">${[1, 2, 3].map((i) => `<i class="${i <= cur.difficulty ? '' : 'off'}"></i>`).join('')}</span>
+        </div>
+        <div class="mt-body">
+          <h2>${esc(cur.title)}</h2>
+          <p>${esc(cur.desc)}</p>
+          <div class="mt-meta">
+            <span>تغلق خلال <b data-countdown="${cur.id}"></b></span>
+            <span>${xpBase(cur)} نقطة عند الاعتماد</span>
+          </div>
+        </div>
+      </article>`;
+      if (expired) {
+        missionHTML += '<div class="card"><p class="muted" style="margin:0">انتهى وقت المشاركة في هذه المهمة.</p></div>';
+      } else if (myCur) {
+        missionHTML += submissionCard(myCur, false);
+      } else {
+        missionHTML += answerForm(cur);
+      }
+    }
+
+    const shown = state.submissions
+      .filter((x) => x.state === 'approved')
+      .sort((a, b) => (b.reviewedAt || b.at) - (a.reviewedAt || a.at))
+      .slice(0, 4);
+    const screenCard = `<section class="card">
+        <h3>على الشاشة هالأسبوع</h3>
+        ${shown.length ? `<div class="stack">${shown.map((x) => `<div class="sub-card">
+            <div class="sub-head"><b>${esc(x.author)}</b>${x.best ? '<span class="pill gold">اختيار المشرفين</span>' : ''}</div>
+            <p class="sub-body">${esc(x.content)}</p>
+            ${x.authorId === ME ? '' : `<button type="button" class="link-btn report-link" data-act="report-open" data-id="${x.id}">إبلاغ عن هذه الإجابة</button>`}
+          </div>`).join('')}</div>` : '<p class="muted" style="margin:0;font-size:14px">ما في إجابات معتمدة على الشاشة بعد.</p>'}
+        <p class="muted" style="margin:10px 0 0;font-size:12.5px">إذا شفت محتوى غير مناسب، بلّغ عنه والمشرف بيراجعه.</p>
+      </section>`;
+
+    const history = mine.filter((x) => !cur || x.missionId !== cur.id).map((x) => submissionCard(x, true)).join('')
+      || '<p class="muted" style="margin:0;font-size:14px">ما في إجابات سابقة.</p>';
+
+    const badges = state.badges.map((b) => {
+      const got = state.userBadges.find((u) => u.badgeId === b.id);
+      return `<li class="badge ${got ? '' : 'locked'}">
+        ${dominoSVG(b.a, b.b, got ? (b.gold ? 'gold' : 'on') : 'off')}
+        <div><b>${esc(b.name)}</b><span>${esc(b.desc)}</span>${got ? '' : '<em>لم تُفتح بعد</em>'}</div>
+      </li>`;
+    }).join('');
+
+    const log = state.xpEvents.slice().sort((a, b) => b.at - a.at).slice(0, 6).map((e) =>
+      `<li><span>${esc(e.label)}</span><b class="${e.amount >= 0 ? 'plus' : 'minus'}">${e.amount > 0 ? '+' : ''}${e.amount}</b></li>`).join('')
+      || '<li class="muted">ما في نقاط بعد.</li>';
+
+    $('#view-student').innerHTML = `
+      <div class="student-grid">
+        <div class="col-main">
+          <section class="hello card">
+            <div class="hello-who">
+              <p class="hello-hi">أهلاً <b>${esc(s.alias)}</b></p>
+              <p class="hello-meta">${esc(s.major)} · ${esc(s.year)}</p>
+              <button type="button" class="link-btn hello-out" data-act="logout-student">تسجيل الخروج</button>
+            </div>
+            <div class="hello-level">
+              <div class="lv-row"><span>المستوى ${li + 1} · ${lv.name}</span><b dir="ltr">${s.xp}${nx ? ' / ' + nx.min : ''}</b></div>
+              <div class="meter" role="progressbar" aria-label="تقدم المستوى" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div>
+              <p class="lv-next">${nextText}</p>
+            </div>
+          </section>
+          ${missionHTML}
+          ${screenCard}
+        </div>
+        <aside class="col-side">
+          <section class="card">
+            <h3>إجاباتي</h3>
+            <div class="stack">${history}</div>
+          </section>
+          <section class="card">
+            <h3>إنجازاتي</h3>
+            <ul class="badges">${badges}</ul>
+          </section>
+          <section class="card">
+            <h3>سجل النقاط</h3>
+            <p class="muted" style="margin:-6px 0 10px;font-size:12.5px">هذا الأسبوع: <b dir="ltr">${state.weekXp || 0} / ${state.weeklyCap || 100}</b> نقطة</p>
+            <ul class="xplog">${log}</ul>
+          </section>
+        </aside>
+      </div>`;
+
+    bindAnswerForm(cur);
+    tickCountdowns();
+  }
+
+  // ---------- SUPERVISOR ----------
+  function renderSupervisorLogin() {
+    $('#view-supervisor').innerHTML = `
+      <div class="auth-wrap">
+        <section class="card auth-card">
+          <h1 class="page-title">لوحة المشرف</h1>
+          <p class="page-lead" style="margin:0">هاد القسم محمي بكلمة سر. ادخلها لعرض الإجابات ومراجعتها وإدارة الشاشة.</p>
+          <form id="sup-login-form" class="auth-form" novalidate>
+            <label class="lbl" for="sup-password">كلمة سر المشرف</label>
+            <input type="password" id="sup-password" name="password" maxlength="60" required autocomplete="current-password" placeholder="اكتب كلمة السر">
+            <button class="btn primary" type="submit">دخول المشرف</button>
+          </form>
+          <p class="auth-switch"><a class="link-btn" href="/">صفحة الطالب</a></p>
+        </section>
+      </div>`;
+    const form = $('#sup-login-form');
+    if (!form) return;
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const password = form.password.value;
+      if (!password) { toast('اكتب كلمة سر المشرف.'); return; }
+      const btn = form.querySelector('button[type="submit"]');
+      if (btn) btn.disabled = true;
+      try {
+        const r = await api('POST', '/api/auth/supervisor', { password });
+        supToken = r.token;
+        try { sessionStorage.setItem(SUP_KEY, supToken); } catch (e) { /* ignore */ }
+        const d = await api('GET', '/api/supervisor/state', undefined, true);
+        sup = d;
+        pendingSup = null;
+        renderAll();
+        toast('أهلاً بك في لوحة المشرف.');
+      } catch (err) {
+        if (err.status === 401) clearSupSession();
+        toast(err.message || 'صار خطأ. جرّب مرة ثانية.');
+        if (btn) btn.disabled = false;
+      }
+    });
+  }
+
+  async function logoutSup() {
+    try { await api('POST', '/api/supervisor/logout', undefined, true); } catch (e) { /* ignore */ }
+    leaveSup();
+    toast('خرج المشرف.');
+  }
+
+  // ---------- مسودة نموذج المهمة + سجل اقتراحات الذكاء الاصطناعي ----------
+  function readMissionDraft() {
+    try {
+      const d = JSON.parse(localStorage.getItem(MISSION_DRAFT_KEY) || 'null');
+      return d && typeof d === 'object' ? d : {};
+    } catch (e) { return {}; }
+  }
+  function saveMissionDraftFromDom() {
+    const f = $('#mission-form');
+    if (!f) return;
+    const v = (id) => { const el = $('#' + id); return el ? el.value : ''; };
+    const d = {
+      title: v('ms-title'), desc: v('ms-desc'), type: v('ms-type'), diff: v('ms-diff'),
+      format: v('ms-format'), max: v('ms-max'), openAt: v('ms-open-at'),
+      topic: v('ms-topic'), subject: v('ms-subject'), level: v('ms-level'),
+      options: $$('.ms-opt', f).map((i) => i.value),
+    };
+    try { localStorage.setItem(MISSION_DRAFT_KEY, JSON.stringify(d)); } catch (e) { /* ignore */ }
+  }
+  function clearMissionDraft() {
+    try { localStorage.removeItem(MISSION_DRAFT_KEY); } catch (e) { /* ignore */ }
+  }
+  function readAiHistory() {
+    try {
+      const a = JSON.parse(localStorage.getItem(AI_HISTORY_KEY) || '[]');
+      return Array.isArray(a) ? a : [];
+    } catch (e) { return []; }
+  }
+  function addAiHistory(m) {
+    if (!m || !m.title) return;
+    const list = readAiHistory().filter((x) => x.title !== m.title);
+    list.unshift({ title: m.title, desc: m.desc, type: m.type, difficulty: m.difficulty, format: m.format, options: m.options || [], maxLen: m.maxLen || 280 });
+    try { localStorage.setItem(AI_HISTORY_KEY, JSON.stringify(list.slice(0, 10))); } catch (e) { /* ignore */ }
+  }
+
+  function renderSupervisor() {
+    if (!supToken || !sup) { renderSupervisorLogin(); return; }
+    const pending = sup.submissions.filter((x) => x.state === 'pending').sort((a, b) => a.at - b.at);
+    const approved = sup.submissions.filter((x) => x.state === 'approved').sort((a, b) => (b.reviewedAt || b.at) - (a.reviewedAt || a.at));
+    const rejected = sup.submissions.filter((x) => x.state === 'rejected').sort((a, b) => (b.reviewedAt || b.at) - (a.reviewedAt || a.at));
+    const wkStart = state.weekStart || 0;
+    const bestCount = approved.filter((x) => x.best && (x.bestAt || 0) >= wkStart).length;
+    const weekAuthors = new Set(sup.submissions.filter((x) => (x.reviewedAt || x.at) >= wkStart).map((x) => x.authorId)).size;
+    const cur = currentMission();
+
+    const openReports = (sup.reports || []).filter((r) => r.status === 'open');
+    const reportsHTML = openReports.map((r) => {
+      const sub = sup.submissions.find((x) => x.id === r.refId);
+      const snippet = sub ? (sub.content.length > 90 ? sub.content.slice(0, 90) + '…' : sub.content) : 'الإجابة انحذفت.';
+      const when = new Date(r.at).toLocaleDateString('ar', { day: 'numeric', month: 'short' });
+      return `<article class="review-card report-card">
+        <header><b>إبلاغ عن إجابة ${esc(sub ? sub.author : '')}</b><span class="muted">بلّغ: ${esc(r.reporter || 'طالب')} · ${esc(when)}</span></header>
+        <p>${esc(snippet)}</p>
+        <p class="report-reason"><b>السبب:</b> ${esc(r.reason)}</p>
+        <div class="row">
+          <button class="btn primary" data-act="report-hide" data-id="${r.id}">احذف الإجابة من الشاشة</button>
+          <button class="btn ghost" data-act="report-dismiss" data-id="${r.id}">تجاهل الإبلاغ</button>
+        </div>
+      </article>`;
+    }).join('') || '<p class="muted" style="margin:10px 0 0;font-size:14px">ما في إبلاغات مفتوحة.</p>';
+
+    const draft = readMissionDraft();
+    const aiHist = readAiHistory();
+    const dOpts = Array.isArray(draft.options) ? draft.options : [];
+    const sel = (cond) => (cond ? 'selected' : '');
+    const missionForm = `<form id="mission-form" class="mission-form" novalidate>
+        <div class="ms-ai">
+          <label class="lbl" for="ms-topic">اقتراح مهمة بالذكاء الاصطناعي (اختياري)</label>
+          <div class="ms-ai-row">
+            <select id="ms-subject" aria-label="المادة">
+              <option value="">كل المواد</option>
+              ${AI_SUBJECTS.map((s) => `<option value="${s}" ${sel(draft.subject === s)}>${s}</option>`).join('')}
+            </select>
+            <select id="ms-level" aria-label="المستوى الدراسي">
+              <option value="">كل المستويات</option>
+              ${YEARS.map((s) => `<option value="${s}" ${sel(draft.level === s)}>${s}</option>`).join('')}
+            </select>
+          </div>
+          <div class="ms-ai-row">
+            <input type="text" id="ms-topic" maxlength="120" placeholder="اكتب موضوعاً أو تلميحاً، أو اتركه فاضياً" value="${esc(draft.topic || '')}">
+            <button class="btn ghost" type="button" id="ms-ai">✨ اقترح مهمة</button>
+          </div>
+          ${aiHist.length ? `<div class="ms-ai-row">
+            <select id="ms-ai-hist" aria-label="اقتراحات محفوظة">
+              <option value="">اقتراحات محفوظة (${aiHist.length}) — اختار لتحميله</option>
+              ${aiHist.map((m, i) => `<option value="${i}">${esc(m.title)}</option>`).join('')}
+            </select>
+          </div>` : ''}
+          <p class="hint">اختار المادة والمستوى (أو اتركهن على «كل»)، واكتب موضوعاً إذا بدك. الزر يملا العنوان والوصف والنوع والصعوبة؛ راجعها وعدّلها قبل النشر. آخر 10 اقتراحات تنحفظ هنا لترجع تستعملها.</p>
+        </div>
+        <label class="lbl" for="ms-title">عنوان المهمة</label>
+        <input type="text" id="ms-title" maxlength="60" required placeholder="مثال: لماذا تبرد القهوة أسرع في الكوب العريض؟" value="${esc(draft.title || '')}">
+        <label class="lbl" for="ms-desc">وصف المهمة</label>
+        <textarea id="ms-desc" rows="3" maxlength="400" required placeholder="اشرح المهمة بجملتين أو ثلاث.">${esc(draft.desc || '')}</textarea>
+        <div class="ms-row">
+          <label>النوع
+            <select id="ms-type">
+              <option value="think" ${sel((draft.type || 'think') === 'think')}>تفكير</option>
+              <option value="decide" ${sel(draft.type === 'decide')}>قرار</option>
+              <option value="create" ${sel(draft.type === 'create')}>إبداع</option>
+              <option value="community" ${sel(draft.type === 'community')}>مجتمع</option>
+            </select>
+          </label>
+          <label>الصعوبة
+            <select id="ms-diff">
+              <option value="1" ${sel(String(draft.diff || '2') === '1')}>1 · سهلة (10 نقاط)</option>
+              <option value="2" ${sel(String(draft.diff || '2') === '2')}>2 · متوسطة (20 نقطة)</option>
+              <option value="3" ${sel(String(draft.diff || '2') === '3')}>3 · صعبة (30 نقطة)</option>
+            </select>
+          </label>
+          <label>شكل الإجابة
+            <select id="ms-format">
+              <option value="text" ${sel((draft.format || 'text') === 'text')}>نص قصير</option>
+              <option value="choice" ${sel(draft.format === 'choice')}>اختيار من متعدد</option>
+            </select>
+          </label>
+        </div>
+        <div id="ms-text-fields">
+          <label class="lbl" for="ms-max">أقصى عدد أحرف للإجابة</label>
+          <input type="number" id="ms-max" min="80" max="400" step="10" value="${esc(draft.max || 280)}">
+        </div>
+        <div id="ms-choice-fields" hidden>
+          <label class="lbl">الخيارات (خياران على الأقل، حتى 4)</label>
+          <input type="text" class="ms-opt" maxlength="40" placeholder="الخيار الأول" value="${esc(dOpts[0] || '')}">
+          <input type="text" class="ms-opt" maxlength="40" placeholder="الخيار الثاني" value="${esc(dOpts[1] || '')}">
+          <input type="text" class="ms-opt" maxlength="40" placeholder="الخيار الثالث (اختياري)" value="${esc(dOpts[2] || '')}">
+          <input type="text" class="ms-opt" maxlength="40" placeholder="الخيار الرابع (اختياري)" value="${esc(dOpts[3] || '')}">
+        </div>
+        <label class="lbl" for="ms-open-at">وقت الفتح (اتركه فاضي للنشر فوراً)</label>
+        <input type="datetime-local" id="ms-open-at" value="${esc(draft.openAt || '')}">
+        <div class="ms-preview" id="ms-preview" aria-live="polite">
+          <p class="hint" style="margin:0">معاينة سريعة قبل النشر</p>
+          <b id="ms-preview-title"></b>
+          <p id="ms-preview-desc"></p>
+          <p class="hint" id="ms-preview-meta" style="margin:0"></p>
+        </div>
+        <button class="btn primary" type="submit" id="ms-submit">انشر المهمة الآن</button>
+      </form>`;
+
+    const queue = pending.map((sub) => {
+      const m = mission(sub.missionId);
+      return `<article class="review-card">
+        <header><b>${esc(sub.author)}</b><span class="muted">${esc(m ? m.title : '')}${sub.choice ? ' · ' + esc(choiceLabel(m, sub.choice)) : ''}</span></header>
+        <p>${esc(sub.content)}</p>
+        <div class="row">
+          <button class="btn primary" data-act="approve" data-id="${sub.id}">اعتمد الإجابة</button>
+          <button class="btn ghost danger" data-act="reject" data-id="${sub.id}">ارفض</button>
+        </div>
+      </article>`;
+    }).join('') || '<p class="muted" style="margin:10px 0 0;font-size:14px">ما في إجابات بانتظار المراجعة.</p>';
+
+    const approvedHTML = approved.map((sub) => {
+      const m = mission(sub.missionId);
+      const isMine = sub.authorId === ME;
+      const blocked = !sub.best && bestCount >= BEST_LIMIT;
+      const hay = ((sub.author || '') + ' ' + (sub.content || '')).toLowerCase();
+      return `<article class="review-card done ${sub.best ? 'is-best' : ''}" data-appr data-mission="${esc(sub.missionId)}" data-text="${esc(hay)}">
+        <header><b>${esc(sub.author)}</b><span class="muted">${esc(m ? m.title : '')}</span>${isMine ? '<span class="pill">إجابتك أنت</span>' : ''}</header>
+        <p>${esc(sub.content)}</p>
+        <div class="row">
+          <button class="btn ${sub.best ? 'gold' : 'ghost'}" data-act="best" data-id="${sub.id}" aria-pressed="${sub.best}" ${blocked ? 'disabled' : ''}>${sub.best ? 'اختيار المشرفين ✓' : 'اجعله اختيار المشرفين (+15)'}</button>
+        </div>
+      </article>`;
+    }).join('') || '<p class="muted" style="margin:10px 0 0;font-size:14px">ما في إجابات معتمدة.</p>';
+
+    const rejectedHTML = rejected.map((sub) => {
+      const m = mission(sub.missionId);
+      return `<article class="review-card done">
+        <header><b>${esc(sub.author)}</b><span class="muted">${esc(m ? m.title : '')} · ${esc(fmtWhen(sub.reviewedAt || sub.at))}</span></header>
+        <p>${esc(sub.content)}</p>
+        ${sub.reason ? `<p class="muted" style="font-size:13px">السبب: ${esc(sub.reason)}</p>` : ''}
+        <div class="row">
+          <button class="btn ghost" data-act="reopen" data-id="${sub.id}">رجّع للمراجعة</button>
+        </div>
+      </article>`;
+    }).join('');
+
+    let missionPanel;
+    if (cur) {
+      missionPanel = `<div class="row spread">
+        <div><b>${esc(cur.title)}</b><p class="muted">مفتوحة · تغلق خلال <span data-countdown="${cur.id}"></span></p></div>
+        <button class="btn ghost" data-act="close-mission">أغلق المهمة الآن</button>
+      </div>`;
+    } else {
+      const last = closedMissions()[0];
+      missionPanel = `<div class="row spread">
+        <div><b>${last ? esc(last.title) : 'ما في مهمة'}</b><p class="muted">مغلقة. ما في مهمة مفتوحة حالياً.</p></div>
+        <button class="btn ghost" data-act="open-mission" ${last ? '' : 'disabled'}>أعد فتح المهمة</button>
+      </div>`;
+    }
+    const scheduled = (sup.missions || []).filter((m) => m.state === 'scheduled').sort((a, b) => a.opensAt - b.opensAt);
+    const scheduledHTML = scheduled.map((m) => `<div class="review-card done">
+        <header><b>${esc(m.title)}</b><span class="muted">مجدولة · تنفتح ${esc(fmtWhen(m.opensAt))}</span></header>
+        <p>${esc(m.desc)}</p>
+        <div class="row">
+          <button class="btn primary" data-act="publish-mission" data-id="${m.id}">انشر الآن</button>
+          <button class="btn ghost danger" data-act="cancel-mission" data-id="${m.id}">إلغاء الجدولة</button>
+        </div>
+      </div>`).join('') || '<p class="muted" style="margin:10px 0 0;font-size:14px">ما في مهام مجدولة.</p>';
+    missionPanel += `<p class="hint" style="margin-top:14px">المهام المجدولة</p>${scheduledHTML}`;
+
+    const ideasHTML = sup.ideas.map((it) => `<article class="idea-card" data-idea="${it.id}">
+      <header><b>${esc(it.week)}</b><span class="muted">اقترحها: ${esc(it.author)}</span></header>
+      <p>${esc(it.text)}</p>
+      <div class="idea-form">
+        <label>قرار الإدارة
+          <select data-idea-status>
+            <option value="review" ${it.status === 'review' ? 'selected' : ''}>قيد الدراسة</option>
+            <option value="done" ${it.status === 'done' ? 'selected' : ''}>نُفّذت</option>
+            <option value="no" ${it.status === 'no' ? 'selected' : ''}>رُفضت</option>
+          </select>
+        </label>
+        <label>رد المركز (يظهر على الشاشة)
+          <input type="text" data-idea-reply maxlength="140" value="${esc(it.reply)}" placeholder="ماذا سيفعل المركز بهذه الفكرة؟">
+        </label>
+        <button class="btn primary" data-act="save-idea" data-id="${it.id}">احفظ وأعلن</button>
+      </div>
+    </article>`).join('');
+
+    const annHTML = sup.announcements.map((a) => `<li>
+      <div><b>${esc(a.title)}</b><span>${esc(a.body)}</span></div>
+      <button class="icon-btn" data-act="edit-ann" data-id="${a.id}" aria-label="عدّل الإعلان">✏️</button>
+      <button class="icon-btn" data-act="del-ann" data-id="${a.id}" aria-label="احذف الإعلان">✕</button>
+    </li>`).join('');
+
+    let annEditing = annEditId ? sup.announcements.find((a) => a.id === annEditId) : null;
+    if (annEditId && !annEditing) annEditId = null;
+    const tab = (key, label, n) => `<button type="button" role="tab" class="sup-tab ${supTab === key ? 'on' : ''}" data-act="sup-tab" data-tab="${key}" aria-selected="${supTab === key ? 'true' : 'false'}">${label}${n ? `<span class="tab-badge">${n}</span>` : ''}</button>`;
+    const topMajorTxt = sup.topMajor && sup.topMajor.major ? `${sup.topMajor.major} (${sup.topMajor.n})` : '—';
+
+    $('#view-supervisor').innerHTML = `
+      <h1 class="page-title">لوحة المشرف</h1>
+      <p class="page-lead">هنا يُراجع كل شي قبل ما يوصل للشاشة. اعتمد إجابة، ثم روح لتبويب الشاشة وشوف كيف ظهرت.</p>
+
+      <div class="stats-row">
+        <div class="stat warn"><b>${pending.length}</b><span>بانتظار المراجعة</span></div>
+        <div class="stat ok"><b>${approved.length}</b><span>إجابات معتمدة</span></div>
+        <div class="stat"><b dir="ltr">${bestCount} / ${BEST_LIMIT}</b><span>اختيارات المشرفين هذا الأسبوع</span></div>
+        <div class="stat"><b>${sup.studentsCount || 0}</b><span>حساب طالب</span></div>
+        <div class="stat"><b>${weekAuthors}</b><span>شاركوا هذا الأسبوع</span></div>
+        <div class="stat"><b style="font-size:15px">${esc(topMajorTxt)}</b><span>أكثر تخصص مشاركة</span></div>
+      </div>
+
+      <nav class="sup-tabs" role="tablist" aria-label="أقسام لوحة المشرف">
+        ${tab('review', 'المراجعة', pending.length)}
+        ${tab('reports', 'الإبلاغات', openReports.length)}
+        ${tab('missions', 'المهام', 0)}
+        ${tab('content', 'المحتوى', 0)}
+        ${tab('settings', 'الإعدادات', 0)}
+      </nav>
+
+      ${supTab === 'review' ? `
+      <section class="card panel">
+        <h2>إجابات بانتظار المراجعة</h2>
+        <p class="hint">لا شي يظهر على الشاشة قبل الاعتماد.</p>
+        ${queue}
+      </section>
+
+      <section class="card panel">
+        <h2>الإجابات المعتمدة</h2>
+        <p class="hint">«اختيار المشرفين» يمنح الطالب 15 نقطة إضافية، وبحد أقصى ${BEST_LIMIT} إجابات في الأسبوع. وما في طالب ياخد أكثر من ${state.weeklyCap || 100} نقطة في الأسبوع.</p>
+        <div class="filter-bar">
+          <select id="appr-mission" aria-label="فلترة حسب المهمة">
+            <option value="">كل المهام</option>
+            ${(sup.missions || []).map((m) => `<option value="${esc(m.id)}" ${apprFilter.mission === m.id ? 'selected' : ''}>${esc(m.title)}</option>`).join('')}
+          </select>
+          <input type="search" id="appr-q" placeholder="ابحث باسم الطالب أو نص الإجابة" maxlength="60" value="${esc(apprFilter.q || '')}">
+          <span class="hint" id="appr-count" style="margin:0"></span>
+        </div>
+        <div id="appr-list">${approvedHTML}</div>
+        <p class="muted" id="appr-empty" hidden style="margin:10px 0 0;font-size:14px">ما في نتائج مطابقة للفلترة.</p>
+        <details class="rej-box" ${rejOpen ? 'open' : ''}>
+          <summary>الإجابات المرفوضة والمحذوفة (${rejected.length}) — تراجع أو ترجّعها</summary>
+          ${rejectedHTML || '<p class="muted" style="margin:10px 0 0;font-size:14px">ما في إجابات مرفوضة.</p>'}
+        </details>
+      </section>` : ''}
+
+      ${supTab === 'reports' ? `
+      <section class="card panel">
+        <h2>إبلاغات الطلاب${openReports.length ? ' (' + openReports.length + ')' : ''}</h2>
+        <p class="hint">الطالب يبلّغ عن إجابة ظاهرة على الشاشة. راجع الإبلاغ: احذف الإجابة أو تجاهله.</p>
+        ${reportsHTML}
+      </section>` : ''}
+
+      ${supTab === 'missions' ? `
+      <section class="card panel">
+        <h2>المهمة الحالية</h2>
+        ${missionPanel}
+      </section>
+
+      <section class="card panel">
+        <h2>مهمة جديدة</h2>
+        <p class="hint">اختار وقت الفتح، وبعدها انشرها. إذا تركت الوقت فاضي تنفتح فوراً. المهمة بتغلق الخميس 11:59 مساءً اللي بيجي بعد الفتح. إذا نشرتها فوراً، المهمة المفتوحة القديمة بتنغلق.</p>
+        ${missionForm}
+      </section>` : ''}
+
+      ${supTab === 'content' ? `
+      <section class="card panel">
+        <h2>فكرة الأسبوع</h2>
+        <p class="hint">قرار الإدارة وردّ المركز يظهران على الشاشة.</p>
+        ${ideasHTML}
+      </section>
+
+      <section class="card panel" id="ann-panel">
+        <h2>إعلانات الشاشة</h2>
+        <ul class="ann-list">${annHTML}</ul>
+        <form id="ann-form">
+          <label class="sr-only" for="ann-title">عنوان الإعلان</label>
+          <input type="text" id="ann-title" maxlength="40" placeholder="عنوان قصير" required value="${annEditing ? esc(annEditing.title) : ''}">
+          <label class="sr-only" for="ann-body">نص الإعلان</label>
+          <textarea id="ann-body" rows="2" maxlength="160" placeholder="نص الإعلان الذي يظهر على الشاشة" required>${annEditing ? esc(annEditing.body) : ''}</textarea>
+          <div class="row">
+            <button class="btn primary" type="submit">${annEditing ? 'احفظ التعديل' : 'أضف إعلاناً'}</button>
+            ${annEditing ? '<button class="btn ghost" type="button" data-act="cancel-ann-edit">إلغاء التعديل</button>' : ''}
+          </div>
+        </form>
+      </section>` : ''}
+
+      ${supTab === 'settings' ? `
+      <section class="card panel">
+        <h2>كلمة سر المشرف</h2>
+        <p class="hint">تُستخدم للدخول إلى هاد اللوحة. خليها بعيدة عن الطلاب. لازم تكتب كلمة السر الحالية للتغيير، والتغيير يخرج الجلسات الثانية.</p>
+        <form id="sup-pw-form" class="pw-form" novalidate>
+          <label class="sr-only" for="sup-cur-pw">كلمة السر الحالية</label>
+          <input type="password" id="sup-cur-pw" name="current" maxlength="60" required autocomplete="current-password" placeholder="كلمة السر الحالية">
+          <label class="sr-only" for="sup-new-pw">كلمة السر الجديدة</label>
+          <input type="password" id="sup-new-pw" name="password" maxlength="60" required autocomplete="new-password" placeholder="كلمة سر جديدة (6 أحرف على الأقل)">
+          <button class="btn primary" type="submit">غيّر كلمة السر</button>
+        </form>
+      </section>
+
+      <section class="card panel">
+        <h2>الجلسات والنموذج</h2>
+        <p class="hint">«اخرج من كل الأجهزة» يخرج أي جهاز داخل بحساب المشرف.</p>
+        <div class="row">
+          <button class="btn ghost" data-act="sup-logout">خروج المشرف</button>
+          <button class="btn ghost" data-act="logout-all">اخرج من كل الأجهزة</button>
+          <button class="btn ghost danger" data-act="reset">أعد ضبط النموذج</button>
+        </div>
+      </section>` : ''}
+
+      <div class="sup-foot">
+        <span>نموذج تجريبي: البيانات محفوظة على السيرفر وتشترك بين كل الأجهزة. الطالب يدخل باسم مستعار ورمز سري، والمشرف بكلمة سر.</span>
+      </div>`;
+
+    const annForm = $('#ann-form');
+    if (annForm) {
+      annForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const title = $('#ann-title').value.trim();
+        const body = $('#ann-body').value.trim();
+        if (!title || !body) return;
+        const editId = annEditId;
+        annEditId = null;
+        if (editId) actSup('POST', `/api/announcements/${encodeURIComponent(editId)}`, { title, body });
+        else actSup('POST', '/api/announcements', { title, body });
+      });
+    }
+    const pwForm = $('#sup-pw-form');
+    if (pwForm) {
+      pwForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const current = $('#sup-cur-pw').value;
+        const password = $('#sup-new-pw').value;
+        if (!current) { toast('اكتب كلمة السر الحالية.'); return; }
+        if (password.length < 6) { toast('كلمة السر لازم تكون 6 أحرف على الأقل.'); return; }
+        const ok = await actSup('POST', '/api/supervisor/password', { current, password });
+        if (ok) pwForm.reset();
+      });
+    }
+    const msForm = $('#mission-form');
+    if (msForm) {
+      const fmtEl = $('#ms-format');
+      const textFields = $('#ms-text-fields');
+      const choiceFields = $('#ms-choice-fields');
+      const openAtEl = $('#ms-open-at');
+      const submitBtn = $('#ms-submit');
+      const syncFormat = () => {
+        const isChoice = fmtEl.value === 'choice';
+        textFields.hidden = isChoice;
+        choiceFields.hidden = !isChoice;
+      };
+      const syncSubmit = () => {
+        if (submitBtn) submitBtn.textContent = openAtEl.value ? 'جدول المهمة' : 'انشر المهمة الآن';
+      };
+      fmtEl.addEventListener('change', syncFormat);
+      openAtEl.addEventListener('input', syncSubmit);
+      syncFormat();
+      syncSubmit();
+      const updatePreview = () => {
+        const t = $('#ms-preview-title'), d = $('#ms-preview-desc'), mt = $('#ms-preview-meta');
+        if (!t || !d || !mt) return;
+        const titleV = $('#ms-title').value.trim();
+        const descV = $('#ms-desc').value.trim();
+        const typeV = $('#ms-type').value;
+        const diffV = Number($('#ms-diff').value) || 1;
+        t.textContent = titleV || 'العنوان يظهر هنا';
+        d.textContent = descV || 'الوصف يظهر هنا.';
+        const fmtTxt = fmtEl.value === 'choice' ? 'اختيار من متعدد' : `نص قصير (حتى ${Number($('#ms-max').value) || 280} حرف)`;
+        const openMs = openAtEl.value ? new Date(openAtEl.value).getTime() : 0;
+        const openTxt = Number.isFinite(openMs) && openMs ? `تنفتح ${fmtWhen(openMs)}` : 'تنشر الآن فوراً';
+        mt.textContent = `${(TYPES[typeV] || {}).ar || ''} · ${diffV * 10} نقطة · ${fmtTxt} · ${openTxt}`;
+      };
+      const fillMissionFields = (m) => {
+        $('#ms-title').value = m.title || '';
+        $('#ms-desc').value = m.desc || '';
+        $('#ms-type').value = TYPES[m.type] ? m.type : 'think';
+        $('#ms-diff').value = String(m.difficulty || 2);
+        fmtEl.value = m.format === 'choice' ? 'choice' : 'text';
+        syncFormat();
+        if (fmtEl.value === 'choice') {
+          $$('.ms-opt', msForm).forEach((inp, i) => { inp.value = (m.options || [])[i] || ''; });
+        } else {
+          $('#ms-max').value = m.maxLen || 280;
+        }
+        saveMissionDraftFromDom();
+        updatePreview();
+      };
+      msForm.addEventListener('input', () => { saveMissionDraftFromDom(); updatePreview(); });
+      msForm.addEventListener('change', () => { saveMissionDraftFromDom(); updatePreview(); });
+      updatePreview();
+      const aiBtn = $('#ms-ai');
+      if (aiBtn) {
+        aiBtn.addEventListener('click', async () => {
+          if (aiBtn.disabled) return;
+          const topicEl = $('#ms-topic');
+          const topic = topicEl ? topicEl.value.trim() : '';
+          const subject = ($('#ms-subject') || {}).value || '';
+          const level = ($('#ms-level') || {}).value || '';
+          const old = aiBtn.textContent;
+          aiBtn.disabled = true;
+          aiBtn.textContent = 'جاري الاقتراح…';
+          try {
+            const r = await api('POST', '/api/ai/suggest-mission', { topic, subject, level }, true);
+            const m = r.mission || {};
+            fillMissionFields(m);
+            addAiHistory(m);
+            toast('جاهز الاقتراح وانحفظ بالاقتراحات المحفوظة. راجعه وعدّله إذا بدك وبعدها انشره.', 5200);
+          } catch (e) {
+            if (e.status === 401) {
+              leaveSup();
+              toast('انتهت جلسة المشرف. ادخل كلمة السر من جديد.');
+            } else {
+              toast(e.message || 'ما قدرنا نجيب اقتراح. جرّب مرة ثانية.');
+            }
+          } finally {
+            aiBtn.disabled = false;
+            aiBtn.textContent = old;
+          }
+        });
+      }
+      const histEl = $('#ms-ai-hist');
+      if (histEl) {
+        histEl.addEventListener('change', () => {
+          if (!histEl.value) return;
+          const m = readAiHistory()[Number(histEl.value)];
+          if (m) { fillMissionFields(m); toast('انحمل الاقتراح المحفوظ. راجعه قبل النشر.'); }
+        });
+      }
+      msForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const title = $('#ms-title').value.trim();
+        const desc = $('#ms-desc').value.trim();
+        if (title.length < 3) { toast('اكتب عنواناً للمهمة.'); return; }
+        if (desc.length < 5) { toast('اكتب وصفاً للمهمة.'); return; }
+        const payload = { title, desc, type: $('#ms-type').value, difficulty: Number($('#ms-diff').value), format: fmtEl.value };
+        if (fmtEl.value === 'choice') {
+          const opts = $$('.ms-opt', msForm).map((i) => i.value.trim()).filter(Boolean);
+          if (opts.length < 2) { toast('اكتب خيارين على الأقل.'); return; }
+          payload.options = opts;
+        } else {
+          payload.maxLen = Number($('#ms-max').value) || 280;
+        }
+        if (openAtEl.value) {
+          const t = new Date(openAtEl.value).getTime();
+          if (!Number.isFinite(t)) { toast('وقت الفتح غير صحيح.'); return; }
+          if (t > Date.now() + 365 * 86400000) { toast('وقت الفتح بعيد كتير. اختار وقتاً أقرب.'); return; }
+          if (t > Date.now() + 30000) payload.opensAt = t;
+        }
+        const btn = submitBtn || msForm.querySelector('button[type="submit"]');
+        const whenTxt = payload.opensAt ? `تنفتح يوم ${fmtWhen(payload.opensAt)}` : 'تنشر الآن فوراً';
+        const fmtTxt = payload.format === 'choice' ? `اختيار من متعدد (${payload.options.length} خيارات)` : `نص قصير (حتى ${payload.maxLen} حرف)`;
+        if (!window.confirm(`ننشر المهمة؟\n\nالعنوان: ${title}\nالنوع: ${(TYPES[payload.type] || {}).ar || payload.type} · ${payload.difficulty * 10} نقطة\nشكل الإجابة: ${fmtTxt}\nالتوقيت: ${whenTxt}`)) return;
+        if (btn) btn.disabled = true;
+        const ok = await actSup('POST', '/api/missions', payload);
+        if (ok) { clearMissionDraft(); renderAll(); }
+        else if (btn) btn.disabled = false;
+      });
+    }
+    const rejBoxEl = $('.rej-box');
+    if (rejBoxEl) rejBoxEl.addEventListener('toggle', () => { rejOpen = rejBoxEl.open; });
+    const apprList = $('#appr-list');
+    if (apprList) {
+      const mSel = $('#appr-mission');
+      const qEl = $('#appr-q');
+      const countEl = $('#appr-count');
+      const emptyEl = $('#appr-empty');
+      const applyApprFilter = () => {
+        const m = mSel ? mSel.value : '';
+        const q = (qEl ? qEl.value : '').trim().toLowerCase();
+        let shown = 0, total = 0;
+        $$('[data-appr]', apprList).forEach((card) => {
+          total++;
+          const hit = (!m || card.dataset.mission === m) && (!q || (card.dataset.text || '').includes(q));
+          card.hidden = !hit;
+          if (hit) shown++;
+        });
+        if (emptyEl) emptyEl.hidden = !(total > 0 && shown === 0);
+        if (countEl) countEl.textContent = total ? `${shown} من ${total}` : '';
+      };
+      const onFilter = () => {
+        apprFilter = { mission: mSel ? mSel.value : '', q: qEl ? qEl.value : '' };
+        applyApprFilter();
+      };
+      if (mSel) mSel.addEventListener('change', onFilter);
+      if (qEl) qEl.addEventListener('input', onFilter);
+      applyApprFilter();
+    }
+    tickCountdowns();
+  }
+
+  function approve(id) {
+    actSup('POST', `/api/submissions/${encodeURIComponent(id)}/approve`);
+  }
+
+  function toggleBest(id) {
+    actSup('POST', `/api/submissions/${encodeURIComponent(id)}/best`);
+  }
+
+  function openReject(id) {
+    const sub = sup && sup.submissions.find((x) => x.id === id);
+    if (!sub) return;
+    rejectId = id;
+    $('#reject-name').textContent = sub.author;
+    $('#reject-reason').value = '';
+    $('#reject-dialog').showModal();
+  }
+
+  function onRejectClose() {
+    const dialog = $('#reject-dialog');
+    const id = rejectId;
+    rejectId = null;
+    if (dialog.returnValue !== 'confirm' || !id) return;
+    const reason = $('#reject-reason').value.trim();
+    actSup('POST', `/api/submissions/${encodeURIComponent(id)}/reject`, { reason });
+  }
+
+  function openReport(id) {
+    const sub = state && state.submissions.find((x) => x.id === id);
+    if (!sub) return;
+    reportId = id;
+    $('#report-reason').value = '';
+    $('#report-dialog').showModal();
+  }
+
+  function onReportClose() {
+    const dialog = $('#report-dialog');
+    const id = reportId;
+    reportId = null;
+    if (dialog.returnValue !== 'confirm' || !id) return;
+    const reason = $('#report-reason').value.trim();
+    if (reason.length < 3) { toast('اكتب سبب الإبلاغ أو اختار سبباً من القائمة.'); return; }
+    act('POST', '/api/reports', { refId: id, reason });
+  }
+
+  function closeMission() {
+    actSup('POST', '/api/missions/close');
+  }
+
+  function openMission() {
+    actSup('POST', '/api/missions/open');
+  }
+
+  function saveIdea(id) {
+    const card = document.querySelector(`[data-idea="${id}"]`);
+    if (!card) return;
+    actSup('POST', `/api/ideas/${encodeURIComponent(id)}`, {
+      status: card.querySelector('[data-idea-status]').value,
+      reply: card.querySelector('[data-idea-reply]').value.trim(),
+    });
+  }
+
+  // ---------- SCREEN ----------
+  const CHAIN_PIPS = [[1, 1], [2, 2], [3, 1], [2, 4], [3, 3], [6, 3]];
+
+  function screenMission() {
+    const m = currentMission();
+    if (!m) {
+      return `<div class="tv-center">
+        <p class="tv-kicker">المهمة الجاية</p>
+        <h2 class="tv-h">قريباً</h2>
+        <p class="tv-p">تابعوا الشاشة وصفحاتكم.</p>
+      </div>`;
+    }
+    const t = TYPES[m.type];
+    return `<div class="tv-split">
+      <div class="tv-main">
+        <p class="tv-kicker">مهمة هذا الأسبوع · ${t.ar}</p>
+        <h2 class="tv-h">${esc(m.title)}</h2>
+        <p class="tv-p">${esc(m.desc)}</p>
+        <div class="tv-meta">
+          <span class="tv-chip">تغلق خلال <b data-countdown="${m.id}"></b></span>
+          <span class="tv-chip mint">${xpBase(m)} نقطة</span>
+        </div>
+      </div>
+      <div class="tv-join">
+        <div class="tv-qr"><img src="qr.svg" alt="رمز QR يفتح موقع دومينز يونيفرس" width="512" height="512"></div>
+        <p>امسح الرمز بكاميرا هاتفك ويطلع لك الموقع مباشرة</p>
+        <b class="tv-url" dir="ltr">dominos-universe-<wbr>dbi9o1.freebuff.site</b>
+        <small>أو اكتب العنوان في متصفح الهاتف</small>
+      </div>
+    </div>`;
+  }
+
+  function screenLatest() {
+    const list = state.submissions
+      .filter((x) => x.state === 'approved')
+      .sort((a, b) => (b.reviewedAt || b.at) - (a.reviewedAt || a.at))
+      .slice(0, 4);
+    if (!list.length) {
+      return `<div class="tv-center">
+        <p class="tv-kicker">أحدث الإجابات المعتمدة</p>
+        <h2 class="tv-h">ما في إجابات معتمدة بعد</h2>
+        <p class="tv-p">أول ما يعتمد المشرف إجابة، تظهر هنا.</p>
+      </div>`;
+    }
+    const cards = list.map((x) => `<article class="tv-ans ${x.best ? 'best' : ''}">
+      <header><b>${esc(x.author)}</b>${x.best ? '<span class="tv-star">اختيار المشرفين</span>' : ''}</header>
+      <p>${esc(x.content)}</p>
+    </article>`).join('');
+    return `<div style="width:100%">
+      <div class="tv-ans-list">${cards}</div>
+    </div>`;
+  }
+
+  function screenResults() {
+    const m = closedMissions()[0];
+    if (!m) {
+      return `<div class="tv-center">
+        <p class="tv-kicker">نتائج المهمة السابقة</p>
+        <h2 class="tv-h">ما في نتائج بعد</h2>
+      </div>`;
+    }
+    if (!m.results) {
+      return `<div class="tv-center">
+        <p class="tv-kicker">نتائج المهمة السابقة</p>
+        <h2 class="tv-h">${esc(m.title)}</h2>
+        <p class="tv-p">هذه المهمة كتابية. شوفوا «أحدث الإجابات» على الشاشة.</p>
+      </div>`;
+    }
+    const rows = m.results.map((r, i) => `<div class="res-row ${i === 0 ? 'first' : ''}">
+      <div class="res-top"><span>${esc(r.label)}</span><b dir="ltr">${r.pct}%</b></div>
+      <div class="res-bar"><i style="width:${r.pct}%"></i></div>
+    </div>`).join('');
+    return `<div style="width:100%">
+      <p class="tv-kicker">نتائج المهمة السابقة</p>
+      <h2 class="tv-h" style="margin-bottom:12px">${esc(m.title)}</h2>
+      <div class="tv-results">${rows}</div>
+    </div>`;
+  }
+
+  function screenIdea() {
+    const it = state.ideas[state.ideas.length - 1];
+    if (!it) {
+      return `<div class="tv-center">
+        <p class="tv-kicker">فكرة الأسبوع</p>
+        <h2 class="tv-h">ما في فكرة هذا الأسبوع</h2>
+      </div>`;
+    }
+    const label = it.status === 'done' ? 'نُفذت' : it.status === 'no' ? 'رُفضت' : 'قيد الدراسة عند الإدارة';
+    return `<div class="tv-idea">
+      <p class="tv-kicker">${esc(it.week)}</p>
+      <p class="tv-quote">«${esc(it.text)}»</p>
+      <p class="tv-who">اقترحها: ${esc(it.author)}</p>
+      <span class="tv-status ${it.status}">${label}</span>
+      ${it.reply ? `<div class="tv-reply"><b>رد المركز</b>${esc(it.reply)}</div>` : ''}
+    </div>`;
+  }
+
+  function screenHonor() {
+    const teams = state.teams.slice();
+    if (!teams.length) {
+      return `<div class="tv-center"><p class="tv-kicker">لوحة الشرف</p><h2 class="tv-h">ما في فرق بعد</h2></div>`;
+    }
+    const top = (k) => teams.slice().sort((a, b) => b[k] - a[k])[0];
+    const best = [
+      { title: 'الأعلى نقاطاً', team: top('points'), val: `${top('points').points}`, unit: 'نقطة', gold: true },
+      { title: 'الأكثر تعاوناً', team: top('coop'), val: `${top('coop').coop}`, unit: 'تعاون', gold: false },
+      { title: 'الأكثر تنوعاً', team: top('diversity'), val: `${top('diversity').diversity}`, unit: 'تخصصات', gold: false },
+    ];
+    return `<div style="width:100%">
+      <p class="tv-kicker">لوحة شرف الفرق · هذا الشهر</p>
+      <div class="tv-honor">${best.map((x) => `<div class="honor ${x.gold ? 'gold' : ''}">
+        <span>${x.title}</span>
+        <b>${esc(x.team.name)}</b>
+        <em>${x.val} ${x.unit}</em>
+      </div>`).join('')}</div>
+    </div>`;
+  }
+
+  function screenNews() {
+    if (!state.announcements.length) {
+      return `<div class="tv-center"><p class="tv-kicker">إعلانات المركز</p><h2 class="tv-h">ما في إعلانات حالياً</h2></div>`;
+    }
+    return `<div style="width:100%">
+      <p class="tv-kicker">إعلانات المركز</p>
+      <div class="tv-news">${state.announcements.slice(0, 4).map((a) => `<article>
+        <h3>${esc(a.title)}</h3><p>${esc(a.body)}</p>
+      </article>`).join('')}</div>
+    </div>`;
+  }
+
+  const SCREEN_MODES = [
+    { key: 'mission', label: 'المهمة الحالية', html: screenMission },
+    { key: 'latest', label: 'أحدث الإجابات', html: screenLatest },
+    { key: 'results', label: 'نتائج المهمة السابقة', html: screenResults },
+    { key: 'idea', label: 'فكرة الأسبوع', html: screenIdea },
+    { key: 'honor', label: 'لوحة الشرف', html: screenHonor },
+    { key: 'news', label: 'إعلانات المركز', html: screenNews },
+  ];
+
+  function renderScreen() {
+    const box = $('#view-screen');
+    const mode = SCREEN_MODES[screenIndex];
+    const chain = SCREEN_MODES.map((md, i) => {
+      const bits = CHAIN_PIPS[i] || [1, 1];
+      return `<button type="button" class="dtile ${i === screenIndex ? 'on' : ''} ${screenPaused ? 'paused' : ''}" data-act="goto" data-i="${i}" aria-label="${md.label}" aria-pressed="${i === screenIndex}">
+        ${dominoSVG(bits[0], bits[1], i === screenIndex ? 'on' : 'off')}<i class="prog"></i>
+      </button>`;
+    }).join('');
+
+    box.innerHTML = `
+      <div class="screen-shell">
+        <div class="tv" id="tv">
+          <div class="tv-top"><span class="tv-brand">DOMINOS UNIVERSE</span><span class="tv-mode">${mode.label}</span></div>
+          <div class="tv-stage">${mode.html()}</div>
+          <div class="tv-foot"><span>مركز دومينز · كلية العلوم</span><span>كل ما يظهر هنا اعتمده المشرف</span></div>
+        </div>
+        <div class="tv-bar">
+          <div class="chain" aria-label="أوضاع الشاشة">${chain}</div>
+          <div class="tv-ctrls">
+            <button type="button" class="btn ghost" data-act="pause">${screenPaused ? 'متابعة التبديل' : 'إيقاف التبديل'}</button>
+            <button type="button" class="btn ghost" data-act="fs">ملء الشاشة</button>
+          </div>
+        </div>
+        <p class="screen-note">الشاشة للعرض فقط. جرّب: اعتمد إجابة في تبويب المشرف ثم ارجع هنا.</p>
+      </div>`;
+    tickCountdowns();
+  }
+
+  function stopScreenTimer() {
+    clearInterval(screenTimer);
+    screenTimer = null;
+  }
+
+  function startScreenTimer() {
+    stopScreenTimer();
+    if (view !== 'screen' || screenPaused) return;
+    screenTimer = setInterval(() => {
+      screenIndex = (screenIndex + 1) % SCREEN_MODES.length;
+      renderScreen();
+    }, ROTATE_MS);
+  }
+
+  function toggleFullscreen() {
+    const el = $('#view-screen');
+    if (document.fullscreenElement) {
+      if (document.exitFullscreen) document.exitFullscreen();
+    } else if (el.requestFullscreen) {
+      el.requestFullscreen().catch(() => {});
+    }
+  }
+
+  // التبويبات تظهر بس بصفحة المشرف الخاصة: «المشرف» و«الشاشة».
+  function updateNav() {
+    const sw = $('.role-switch');
+    if (!sw) return;
+    const isSup = !!(IS_ADMIN && supToken && sup);
+    sw.hidden = !isSup;
+    $$('.role-switch [data-view]').forEach((b) => { b.hidden = b.dataset.view === 'student'; });
+  }
+
+  function showView(name) {
+    if (!state) return;
+    if (!IS_ADMIN) {
+      name = 'student';
+    } else {
+      if (name !== 'screen') name = 'supervisor';
+      if (name === 'screen' && !(supToken && sup)) name = 'supervisor';
+    }
+    view = name;
+    $$('.view').forEach((v) => { v.hidden = v.id !== 'view-' + name; });
+    $$('.role-switch [data-view]').forEach((b) => {
+      const on = b.dataset.view === name;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    if (name === 'screen') {
+      renderScreen();
+      startScreenTimer();
+    } else {
+      stopScreenTimer();
+    }
+    if (name === 'supervisor') {
+      renderSupervisor();
+      if (supToken) poll();
+    }
+    window.scrollTo(0, 0);
+  }
+
+  function renderAll() {
+    if (!state) return;
+    updateNav();
+    const a = document.activeElement;
+    const typingAns = !!(a && a.id === 'answer-text');
+    const caret = typingAns ? a.selectionStart : 0;
+    if (IS_ADMIN) renderSupervisor(); else renderStudent();
+    if (view === 'screen') renderScreen();
+    tickCountdowns();
+    if (typingAns) {
+      const ta = $('#answer-text');
+      if (ta) { ta.focus(); try { ta.setSelectionRange(caret, caret); } catch (e) { /* ignore */ } }
+    }
+  }
+
+  // ---------- EVENTS ----------
+  function onClick(e) {
+    const t = e.target.closest('[data-act]');
+    if (!t) return;
+    const action = t.dataset.act;
+    const id = t.dataset.id;
+    switch (action) {
+      case 'approve': approve(id); break;
+      case 'reject': openReject(id); break;
+      case 'best': toggleBest(id); break;
+      case 'close-mission': closeMission(); break;
+      case 'open-mission': openMission(); break;
+      case 'save-idea': saveIdea(id); break;
+      case 'sup-tab':
+        supTab = t.dataset.tab || 'review';
+        annEditId = null;
+        renderSupervisor();
+        break;
+      case 'reopen':
+        actSup('POST', `/api/submissions/${encodeURIComponent(id)}/reopen`);
+        break;
+      case 'edit-ann':
+        annEditId = id;
+        renderSupervisor();
+        { const p = $('#ann-panel'); if (p) p.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+        break;
+      case 'cancel-ann-edit':
+        annEditId = null;
+        renderSupervisor();
+        break;
+      case 'logout-all':
+        if (window.confirm('نخرج المشرف من كل الأجهزة؟')) {
+          api('POST', '/api/supervisor/logout-all', undefined, true)
+            .then(() => { leaveSup(); toast('خرج المشرف من كل الأجهزة.'); })
+            .catch((err) => { if (err.status === 401) leaveSup(); toast(err.message || 'صار خطأ.'); });
+        }
+        break;
+      case 'del-ann':
+        if (window.confirm('نحذف هذا الإعلان من الشاشة؟')) actSup('DELETE', `/api/announcements/${encodeURIComponent(id)}`);
+        break;
+      case 'reset':
+        if (window.confirm('نرجع البيانات التجريبية مثل أول مرة؟ هذا يمسح كل إجابات الطلاب ومحتوى الشاشة. حسابات الطلاب تبقى.')) {
+          screenIndex = 0;
+          actSup('POST', '/api/reset');
+        }
+        break;
+      case 'logout-student': logoutStudent(); break;
+      case 'sup-logout': logoutSup(); break;
+      case 'publish-mission': actSup('POST', `/api/missions/${encodeURIComponent(id)}/publish`); break;
+      case 'cancel-mission':
+        if (window.confirm('نلغي جدولة هذه المهمة؟')) actSup('POST', `/api/missions/${encodeURIComponent(id)}/cancel`);
+        break;
+      case 'report-open': openReport(id); break;
+      case 'report-hide': actSup('POST', `/api/reports/${encodeURIComponent(id)}`, { action: 'hide' }); break;
+      case 'report-dismiss': actSup('POST', `/api/reports/${encodeURIComponent(id)}`, { action: 'dismiss' }); break;
+      case 'auth-switch':
+        authMode = authMode === 'login' ? 'register' : 'login';
+        renderStudentAuth();
+        break;
+      case 'goto':
+        screenIndex = Number(t.dataset.i) || 0;
+        renderScreen();
+        startScreenTimer();
+        break;
+      case 'pause':
+        screenPaused = !screenPaused;
+        renderScreen();
+        startScreenTimer();
+        break;
+      case 'fs': toggleFullscreen(); break;
+    }
+  }
+
+  async function init() {
+    $('#brand-dom').innerHTML = dominoSVG(1, 2, 'on');
+
+    $$('.role-switch [data-view]').forEach((b) => b.addEventListener('click', () => showView(b.dataset.view)));
+    $('.brand').addEventListener('click', (e) => { e.preventDefault(); showView(IS_ADMIN ? 'supervisor' : 'student'); });
+
+    document.addEventListener('click', onClick);
+
+    const dialog = $('#reject-dialog');
+    dialog.addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-reason]');
+      if (chip) $('#reject-reason').value = chip.dataset.reason;
+    });
+    dialog.addEventListener('close', onRejectClose);
+
+    const rDialog = $('#report-dialog');
+    if (rDialog) {
+      rDialog.addEventListener('click', (e) => {
+        const chip = e.target.closest('[data-reason]');
+        if (chip) $('#report-reason').value = chip.dataset.reason;
+      });
+      rDialog.addEventListener('close', onReportClose);
+    }
+
+    setInterval(tickCountdowns, 1000);
+    $('#view-student').innerHTML = '<div class="card"><p class="muted" style="margin:0">جاري تحميل البيانات…</p></div>';
+
+    try { studentToken = IS_ADMIN ? '' : (localStorage.getItem(TOKEN_KEY) || ''); } catch (e) { /* ignore */ }
+    try { supToken = sessionStorage.getItem(SUP_KEY) || ''; } catch (e) { /* ignore */ }
+    if (!IS_ADMIN) supToken = '';
+    try { localStorage.removeItem('du_student_id'); localStorage.removeItem('du_demo_v1'); } catch (e) { /* ignore */ }
+
+    try {
+      await loadPublic();
+      if (IS_ADMIN && supToken) {
+        try {
+          sup = await api('GET', '/api/supervisor/state', undefined, true);
+        } catch (e) {
+          clearSupSession();
+        }
+      }
+      showView(IS_ADMIN ? 'supervisor' : 'student');
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+      setInterval(poll, POLL_MS);
+    } catch (e) {
+      $('#view-student').innerHTML = '<div class="card"><p class="muted" style="margin:0">ما قدرنا نوصل للبيانات. تأكد من الإنترنت، وبعدها اعمل تحديث للصفحة.</p></div>';
+    }
+  }
+
+  init();
+})();
