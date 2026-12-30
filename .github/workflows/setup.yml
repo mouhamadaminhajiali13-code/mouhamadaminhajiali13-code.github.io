@@ -18,7 +18,7 @@ jobs:
           for f in index.html admin.html app.js app.css; do curl -fsSL "$base/$f" -o "$f"; done
           echo "9dafc58d6f39fedab6e958ba8eaf1dcb6f620da15771b9f0291b8b03942ea69a  index.html" | sha256sum -c -
           echo "214830fcda2c07310bcc09acd5812cccfc09e29e65e2e228327692ff44af8127  admin.html" | sha256sum -c -
-          echo "226b273f66840d9e463a61915b071f65dfcfec059c0a8eec96d6882ce03e8987  app.js" | sha256sum -c -
+          echo "887f5467c4e2dd0a6d63a8a311a7b810607b955308ed76a1168905f004979e93  app.js" | sha256sum -c -
           echo "774af9a9a8a68c67c604ec3a25a1cf0c5b49142dd43e803a6a03b1ca7e6c0574  app.css" | sha256sum -c -
       - name: Build QR code for the new link
         run: |
@@ -39,5 +39,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add index.html admin.html app.js app.css qr.svg
-          git commit -m "Add site files from live server and new QR" || echo "nothing to commit"
+          git commit -m "Sync site files from live server" || echo "nothing to commit"
           git push
