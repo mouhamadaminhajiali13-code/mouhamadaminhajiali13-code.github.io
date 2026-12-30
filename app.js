@@ -85,6 +85,8 @@
   let annEditId = null;           // إعلان قيد التعديل
   let rejOpen = false;            // قائمة المرفوضة مفتوحة
   let apprFilter = { mission: '', q: '' };
+  let missionEditId = null; // مهمة قيد التعديل (مفتوحة أو مجدولة)
+  let supDraft = { annTitle: '', annBody: '', idea: {} }; // مسودة حقول المشرف غير المنشورة (تنجى من التحديث التلقائي)
   const MISSION_DRAFT_KEY = 'du_mission_draft_v1';
   const AI_HISTORY_KEY = 'du_ai_history_v1';
   let polling = false;
@@ -117,6 +119,9 @@
     supToken = '';
     sup = null;
     pendingSup = null;
+    missionEditId = null;
+    annEditId = null;
+    supDraft = { annTitle: '', annBody: '', idea: {} };
     try { sessionStorage.removeItem(SUP_KEY); } catch (e) { /* ignore */ }
   }
 
@@ -635,6 +640,10 @@
     const bestCount = approved.filter((x) => x.best && (x.bestAt || 0) >= wkStart).length;
     const weekAuthors = new Set(sup.submissions.filter((x) => (x.reviewedAt || x.at) >= wkStart).map((x) => x.authorId)).size;
     const cur = currentMission();
+    const editingMission = missionEditId ? (sup.missions || []).find((m) => m.id === missionEditId && (m.state === 'open' || m.state === 'scheduled')) : null;
+    if (missionEditId && !editingMission) missionEditId = null;
+    const bestLimit = sup.bestLimit || BEST_LIMIT;
+    const bestLimitMax = bestLimit;
 
     const openReports = (sup.reports || []).filter((r) => r.status === 'open');
     const reportsHTML = openReports.map((r) => {
@@ -657,6 +666,11 @@
     const dOpts = Array.isArray(draft.options) ? draft.options : [];
     const sel = (cond) => (cond ? 'selected' : '');
     const missionForm = `<form id="mission-form" class="mission-form" novalidate>
+        ${missionEditId ? `<div class="ms-preview" id="ms-edit-banner">
+          <b>عم تعدّل مهمة موجودة: ${esc((editingMission || {}).title || '')}</b>
+          <p class="hint" style="margin:0">عدّل الحقول وبعدها اضغط حفظ. ${(editingMission || {}).state === 'open' ? 'التغييرات تظهر فوراً للطلاب.' : 'المهمة مجدولة.'}</p>
+          <div class="row"><button type="button" class="btn ghost" data-act="cancel-mission-edit">إلغاء التعديل</button></div>
+        </div>` : ''}
         <div class="ms-ai">
           <label class="lbl" for="ms-topic">اقتراح مهمة بالذكاء الاصطناعي (اختياري)</label>
           <div class="ms-ai-row">
@@ -727,7 +741,7 @@
           <p id="ms-preview-desc"></p>
           <p class="hint" id="ms-preview-meta" style="margin:0"></p>
         </div>
-        <button class="btn primary" type="submit" id="ms-submit">انشر المهمة الآن</button>
+        <button class="btn primary" type="submit" id="ms-submit">${missionEditId ? 'احفظ التعديل' : 'انشر المهمة الآن'}</button>
       </form>`;
 
     const queue = pending.map((sub) => {
@@ -745,7 +759,7 @@
     const approvedHTML = approved.map((sub) => {
       const m = mission(sub.missionId);
       const isMine = sub.authorId === ME;
-      const blocked = !sub.best && bestCount >= BEST_LIMIT;
+      const blocked = !sub.best && bestCount >= bestLimitMax;
       const hay = ((sub.author || '') + ' ' + (sub.content || '')).toLowerCase();
       return `<article class="review-card done ${sub.best ? 'is-best' : ''}" data-appr data-mission="${esc(sub.missionId)}" data-text="${esc(hay)}">
         <header><b>${esc(sub.author)}</b><span class="muted">${esc(m ? m.title : '')}</span>${isMine ? '<span class="pill">إجابتك أنت</span>' : ''}</header>
@@ -772,7 +786,10 @@
     if (cur) {
       missionPanel = `<div class="row spread">
         <div><b>${esc(cur.title)}</b><p class="muted">مفتوحة · تغلق خلال <span data-countdown="${cur.id}"></span></p></div>
-        <button class="btn ghost" data-act="close-mission">أغلق المهمة الآن</button>
+        <div class="row">
+          <button class="btn ghost" data-act="edit-mission" data-id="${cur.id}">عدّل المهمة</button>
+          <button class="btn ghost" data-act="close-mission">أغلق المهمة الآن</button>
+        </div>
       </div>`;
     } else {
       const last = closedMissions()[0];
@@ -787,6 +804,7 @@
         <p>${esc(m.desc)}</p>
         <div class="row">
           <button class="btn primary" data-act="publish-mission" data-id="${m.id}">انشر الآن</button>
+          <button class="btn ghost" data-act="edit-mission" data-id="${m.id}">عدّل</button>
           <button class="btn ghost danger" data-act="cancel-mission" data-id="${m.id}">إلغاء الجدولة</button>
         </div>
       </div>`).join('') || '<p class="muted" style="margin:10px 0 0;font-size:14px">ما في مهام مجدولة.</p>';
@@ -804,7 +822,7 @@
           </select>
         </label>
         <label>رد المركز (يظهر على الشاشة)
-          <input type="text" data-idea-reply maxlength="140" value="${esc(it.reply)}" placeholder="ماذا سيفعل المركز بهذه الفكرة؟">
+          <input type="text" data-idea-reply maxlength="140" value="${esc(supDraft.idea[it.id] != null ? supDraft.idea[it.id] : it.reply)}" placeholder="ماذا سيفعل المركز بهذه الفكرة؟">
         </label>
         <button class="btn primary" data-act="save-idea" data-id="${it.id}">احفظ وأعلن</button>
       </div>
@@ -828,7 +846,7 @@
       <div class="stats-row">
         <div class="stat warn"><b>${pending.length}</b><span>بانتظار المراجعة</span></div>
         <div class="stat ok"><b>${approved.length}</b><span>إجابات معتمدة</span></div>
-        <div class="stat"><b dir="ltr">${bestCount} / ${BEST_LIMIT}</b><span>اختيارات المشرفين هذا الأسبوع</span></div>
+        <div class="stat"><b dir="ltr">${bestCount} / ${bestLimit}</b><span>اختيارات المشرفين هذا الأسبوع</span></div>
         <div class="stat"><b>${sup.studentsCount || 0}</b><span>حساب طالب</span></div>
         <div class="stat"><b>${weekAuthors}</b><span>شاركوا هذا الأسبوع</span></div>
         <div class="stat"><b style="font-size:15px">${esc(topMajorTxt)}</b><span>أكثر تخصص مشاركة</span></div>
@@ -839,6 +857,7 @@
         ${tab('reports', 'الإبلاغات', openReports.length)}
         ${tab('missions', 'المهام', 0)}
         ${tab('content', 'المحتوى', 0)}
+        ${tab('students', 'الطلاب', 0)}
         ${tab('settings', 'الإعدادات', 0)}
       </nav>
 
@@ -851,7 +870,7 @@
 
       <section class="card panel">
         <h2>الإجابات المعتمدة</h2>
-        <p class="hint">«اختيار المشرفين» يمنح الطالب 15 نقطة إضافية، وبحد أقصى ${BEST_LIMIT} إجابات في الأسبوع. وما في طالب ياخد أكثر من ${state.weeklyCap || 100} نقطة في الأسبوع.</p>
+        <p class="hint">«اختيار المشرفين» يمنح الطالب 15 نقطة إضافية، وبحد أقصى ${bestLimit} إجابات في الأسبوع. وما في طالب ياخد أكثر من ${state.weeklyCap || 100} نقطة في الأسبوع.</p>
         <div class="filter-bar">
           <select id="appr-mission" aria-label="فلترة حسب المهمة">
             <option value="">كل المهام</option>
@@ -897,11 +916,18 @@
       <section class="card panel" id="ann-panel">
         <h2>إعلانات الشاشة</h2>
         <ul class="ann-list">${annHTML}</ul>
+        ${(sup.deletedAnnouncements || []).length ? `<details class="rej-box">
+          <summary>الإعلانات المحذوفة (${sup.deletedAnnouncements.length}) — فيك ترجّعها</summary>
+          <ul class="ann-list">${sup.deletedAnnouncements.map((a) => `<li>
+            <div><b>${esc(a.title)}</b><span>${esc(a.body)}</span></div>
+            <button class="btn ghost" data-act="restore-ann" data-id="${a.id}">رجّعه</button>
+          </li>`).join('')}</ul>
+        </details>` : ''}
         <form id="ann-form">
           <label class="sr-only" for="ann-title">عنوان الإعلان</label>
-          <input type="text" id="ann-title" maxlength="40" placeholder="عنوان قصير" required value="${annEditing ? esc(annEditing.title) : ''}">
+          <input type="text" id="ann-title" maxlength="40" placeholder="عنوان قصير" required value="${esc(annEditing ? annEditing.title : supDraft.annTitle)}">
           <label class="sr-only" for="ann-body">نص الإعلان</label>
-          <textarea id="ann-body" rows="2" maxlength="160" placeholder="نص الإعلان الذي يظهر على الشاشة" required>${annEditing ? esc(annEditing.body) : ''}</textarea>
+          <textarea id="ann-body" rows="2" maxlength="160" placeholder="نص الإعلان الذي يظهر على الشاشة" required>${esc(annEditing ? annEditing.body : supDraft.annBody)}</textarea>
           <div class="row">
             <button class="btn primary" type="submit">${annEditing ? 'احفظ التعديل' : 'أضف إعلاناً'}</button>
             ${annEditing ? '<button class="btn ghost" type="button" data-act="cancel-ann-edit">إلغاء التعديل</button>' : ''}
@@ -909,7 +935,33 @@
         </form>
       </section>` : ''}
 
+      ${supTab === 'students' ? `
+      <section class="card panel">
+        <h2>الطلاب (${(sup.students || []).length})</h2>
+        <p class="hint">كل الحسابات المسجّلة. إذا حذفت حساب طالب تنمسح إجاباته ونقاطه. حسابات العرض التجريبي ما بتنحذف.</p>
+        ${(sup.students || []).length ? (sup.students || []).map((st) => {
+          const demo = ['u1','u2','u3','u4'].includes(st.id);
+          return `<article class="review-card" data-student="${esc(st.id)}">
+            <header><b>${esc(st.alias)}</b><span class="muted">${esc(st.major)} · ${esc(st.year)}</span></header>
+            <p style="margin:6px 0 10px">النقاط: <b dir="ltr">${st.xp}</b> · الإجابات: <b dir="ltr">${st.subs || 0}</b>${demo ? ' · حساب عرض تجريبي' : ''}</p>
+            ${demo ? '' : `<button class="btn ghost danger" data-act="del-student" data-alias="${esc(st.alias)}">احذف الحساب</button>`}
+          </article>`;
+        }).join('') : '<p class="muted" style="margin:10px 0 0;font-size:14px">ما في طلاب بعد.</p>'}
+      </section>` : ''}
+
       ${supTab === 'settings' ? `
+      <section class="card panel">
+        <h2>حدود النموذج</h2>
+        <p class="hint">سقف النقاط الأسبوعي للطالب، وعدد «اختيارات المشرفين» المسموحة في الأسبوع.</p>
+        <form id="sup-caps-form" class="pw-form" novalidate>
+          <label class="sr-only" for="sup-cap">سقف النقاط الأسبوعي</label>
+          <input type="number" id="sup-cap" min="10" max="1000" step="10" required value="${state.weeklyCap || 100}" placeholder="سقف النقاط الأسبوعي">
+          <label class="sr-only" for="sup-best">عدد اختيارات المشرفين</label>
+          <input type="number" id="sup-best" min="1" max="20" step="1" required value="${bestLimit}" placeholder="عدد اختيارات المشرفين">
+          <button class="btn primary" type="submit">احفظ الحدود</button>
+        </form>
+      </section>
+
       <section class="card panel">
         <h2>كلمة سر المشرف</h2>
         <p class="hint">تُستخدم للدخول إلى هاد اللوحة. خليها بعيدة عن الطلاب. لازم تكتب كلمة السر الحالية للتغيير، والتغيير يخرج الجلسات الثانية.</p>
@@ -936,6 +988,16 @@
         <span>نموذج تجريبي: البيانات محفوظة على السيرفر وتشترك بين كل الأجهزة. الطالب يدخل باسم مستعار ورمز سري، والمشرف بكلمة سر.</span>
       </div>`;
 
+    // حفظ مسودات حقول المشرف أولاً بأول حتى ما يمسحها التحديث التلقائي
+    const annTitleEl = $('#ann-title');
+    const annBodyEl = $('#ann-body');
+    if (annTitleEl) annTitleEl.addEventListener('input', () => { if (!annEditId) supDraft.annTitle = annTitleEl.value; });
+    if (annBodyEl) annBodyEl.addEventListener('input', () => { if (!annEditId) supDraft.annBody = annBodyEl.value; });
+    $$('[data-idea-reply]').forEach((inp) => {
+      const card = inp.closest('[data-idea]');
+      const iid = card ? card.dataset.idea : '';
+      if (iid) inp.addEventListener('input', () => { supDraft.idea[iid] = inp.value; });
+    });
     const annForm = $('#ann-form');
     if (annForm) {
       annForm.addEventListener('submit', (e) => {
@@ -945,8 +1007,20 @@
         if (!title || !body) return;
         const editId = annEditId;
         annEditId = null;
+        supDraft.annTitle = ''; supDraft.annBody = '';
         if (editId) actSup('POST', `/api/announcements/${encodeURIComponent(editId)}`, { title, body });
         else actSup('POST', '/api/announcements', { title, body });
+      });
+    }
+    const capsForm = $('#sup-caps-form');
+    if (capsForm) {
+      capsForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const weeklyCap = Number($('#sup-cap').value);
+        const bl = Number($('#sup-best').value);
+        if (!Number.isFinite(weeklyCap) || weeklyCap < 10 || weeklyCap > 1000) { toast('سقف النقاط لازم يكون بين 10 و1000.'); return; }
+        if (!Number.isFinite(bl) || bl < 1 || bl > 20) { toast('عدد اختيارات المشرفين لازم يكون بين 1 و20.'); return; }
+        await actSup('POST', '/api/supervisor/settings', { weeklyCap, bestLimit: bl });
       });
     }
     const pwForm = $('#sup-pw-form');
@@ -974,7 +1048,9 @@
         choiceFields.hidden = !isChoice;
       };
       const syncSubmit = () => {
-        if (submitBtn) submitBtn.textContent = openAtEl.value ? 'جدول المهمة' : 'انشر المهمة الآن';
+        if (!submitBtn) return;
+        if (missionEditId) submitBtn.textContent = 'احفظ التعديل';
+        else submitBtn.textContent = openAtEl.value ? 'جدول المهمة' : 'انشر المهمة الآن';
       };
       fmtEl.addEventListener('change', syncFormat);
       openAtEl.addEventListener('input', syncSubmit);
@@ -1073,10 +1149,16 @@
         const btn = submitBtn || msForm.querySelector('button[type="submit"]');
         const whenTxt = payload.opensAt ? `تنفتح يوم ${fmtWhen(payload.opensAt)}` : 'تنشر الآن فوراً';
         const fmtTxt = payload.format === 'choice' ? `اختيار من متعدد (${payload.options.length} خيارات)` : `نص قصير (حتى ${payload.maxLen} حرف)`;
-        if (!window.confirm(`ننشر المهمة؟\n\nالعنوان: ${title}\nالنوع: ${(TYPES[payload.type] || {}).ar || payload.type} · ${payload.difficulty * 10} نقطة\nشكل الإجابة: ${fmtTxt}\nالتوقيت: ${whenTxt}`)) return;
+        const editId = missionEditId;
+        const askTxt = editId
+          ? `نحفظ تعديلات المهمة؟\n\nالعنوان: ${title}\nالنوع: ${(TYPES[payload.type] || {}).ar || payload.type} · ${payload.difficulty * 10} نقطة\nشكل الإجابة: ${fmtTxt}${payload.opensAt ? `\nالتوقيت: ${whenTxt}` : ''}`
+          : `ننشر المهمة؟\n\nالعنوان: ${title}\nالنوع: ${(TYPES[payload.type] || {}).ar || payload.type} · ${payload.difficulty * 10} نقطة\nشكل الإجابة: ${fmtTxt}\nالتوقيت: ${whenTxt}`;
+        if (!window.confirm(askTxt)) return;
         if (btn) btn.disabled = true;
-        const ok = await actSup('POST', '/api/missions', payload);
-        if (ok) { clearMissionDraft(); renderAll(); }
+        const ok = editId
+          ? await actSup('POST', `/api/missions/${encodeURIComponent(editId)}`, payload)
+          : await actSup('POST', '/api/missions', payload);
+        if (ok) { clearMissionDraft(); missionEditId = null; supDraft = { annTitle: '', annBody: '', idea: {} }; renderAll(); }
         else if (btn) btn.disabled = false;
       });
     }
@@ -1157,10 +1239,12 @@
   }
 
   function closeMission() {
+    if (!window.confirm('نغلق المهمة المفتوحة؟ رح تنغلق على كل الطلاب وما بيقدروا يجاوبوا عليها بعد.')) return;
     actSup('POST', '/api/missions/close');
   }
 
   function openMission() {
+    if (!window.confirm('نرجّع آخر مهمة مغلقة مفتوحة للطلاب؟')) return;
     actSup('POST', '/api/missions/open');
   }
 
@@ -1170,7 +1254,23 @@
     actSup('POST', `/api/ideas/${encodeURIComponent(id)}`, {
       status: card.querySelector('[data-idea-status]').value,
       reply: card.querySelector('[data-idea-reply]').value.trim(),
-    });
+    }).then((ok) => { if (ok) delete supDraft.idea[id]; });
+  }
+
+  function startEditMission(id) {
+    const m = (sup.missions || []).find((x) => x.id === id);
+    if (!m) return;
+    missionEditId = id;
+    const d = {
+      title: m.title, desc: m.desc, type: m.type, diff: String(m.difficulty || 2), format: m.format,
+      max: m.maxLen || 280, openAt: '', topic: '', subject: '', level: '',
+      options: (m.options || []).map((o) => o.label),
+    };
+    try { localStorage.setItem(MISSION_DRAFT_KEY, JSON.stringify(d)); } catch (e) { /* ignore */ }
+    supTab = 'missions';
+    renderSupervisor();
+    const f = $('#mission-form');
+    if (f) f.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   // ---------- SCREEN ----------
@@ -1407,12 +1507,21 @@
     const a = document.activeElement;
     const typingAns = !!(a && a.id === 'answer-text');
     const caret = typingAns ? a.selectionStart : 0;
+    // إذا المشرف عم يكتب بحقل، منحفظ مكان المؤشر ومنرجّعه بعد إعادة الرسم
+    const supField = (!typingAns && a && a.id && a.closest && a.closest('#view-supervisor') && ['INPUT', 'TEXTAREA'].includes(a.tagName)) ? a.id : '';
+    const supCaret = supField ? a.selectionStart : 0;
     if (IS_ADMIN) renderSupervisor(); else renderStudent();
     if (view === 'screen') renderScreen();
     tickCountdowns();
     if (typingAns) {
       const ta = $('#answer-text');
       if (ta) { ta.focus(); try { ta.setSelectionRange(caret, caret); } catch (e) { /* ignore */ } }
+    } else if (supField) {
+      const el = document.getElementById(supField);
+      if (el) {
+        el.focus();
+        try { el.setSelectionRange(supCaret, supCaret); } catch (e) { /* ignore */ }
+      }
     }
   }
 
@@ -1432,8 +1541,23 @@
       case 'sup-tab':
         supTab = t.dataset.tab || 'review';
         annEditId = null;
+        missionEditId = null;
         renderSupervisor();
         break;
+      case 'edit-mission': startEditMission(id); break;
+      case 'cancel-mission-edit':
+        missionEditId = null;
+        clearMissionDraft();
+        renderSupervisor();
+        break;
+      case 'del-student': {
+        const alias = t.dataset.alias || '';
+        if (window.confirm(`نحذف حساب «${alias}»؟ رح تنمسح إجاباته ونقاطه، وما فيك ترجّعه.`)) {
+          actSup('POST', '/api/supervisor/students/delete', { alias });
+        }
+        break;
+      }
+      case 'restore-ann': actSup('POST', `/api/announcements/${encodeURIComponent(id)}/restore`); break;
       case 'reopen':
         actSup('POST', `/api/submissions/${encodeURIComponent(id)}/reopen`);
         break;
@@ -1454,7 +1578,7 @@
         }
         break;
       case 'del-ann':
-        if (window.confirm('نحذف هذا الإعلان من الشاشة؟')) actSup('DELETE', `/api/announcements/${encodeURIComponent(id)}`);
+        if (window.confirm('نحذف هذا الإعلان من الشاشة؟ فيك ترجّعه بعدين من «الإعلانات المحذوفة».')) actSup('DELETE', `/api/announcements/${encodeURIComponent(id)}`);
         break;
       case 'reset':
         if (window.confirm('نرجع البيانات التجريبية مثل أول مرة؟ هذا يمسح كل إجابات الطلاب ومحتوى الشاشة. حسابات الطلاب تبقى.')) {
