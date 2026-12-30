@@ -546,6 +546,18 @@ input[type="radio"] { accent-color: var(--mint); width: 17px; height: 17px; }
 .tv-ctrls { display: flex; gap: 10px; flex-wrap: wrap; }
 .screen-note { text-align: center; color: var(--muted); font-size: 13px; margin: 14px 0 0; }
 
+/* إجراءات جماعية وبحث المرفوضة والتقرير الأسبوعي */
+.bulk-bar { padding: 10px 12px; border: 1px dashed rgba(139, 108, 255, .45); border-radius: 12px; background: rgba(139, 108, 255, .07); margin: 12px 0 2px; }
+.bulk-check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.bulk-check input, .bulk-all input { width: 17px; height: 17px; accent-color: var(--mint); }
+.bulk-all { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; }
+.rej-box .filter-bar { margin: 8px 0 4px; }
+.wk-wrap { overflow-x: auto; margin-top: 6px; }
+.wk-table { width: 100%; border-collapse: collapse; font-size: 13.5px; min-width: 640px; }
+.wk-table th, .wk-table td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: start; white-space: nowrap; }
+.wk-table th { color: var(--muted); font-size: 12.5px; font-weight: 600; background: rgba(255, 255, 255, .03); }
+.wk-table tbody tr:hover { background: rgba(255, 255, 255, .03); }
+
 /* ---------- RESPONSIVE ---------- */
 @media (max-width: 900px) {
   .student-grid { grid-template-columns: 1fr; }

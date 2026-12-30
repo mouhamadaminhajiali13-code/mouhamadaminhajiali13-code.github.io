@@ -84,6 +84,9 @@
   let supTab = 'review';          // تبويب لوحة المشرف: review | reports | missions | content | settings
   let annEditId = null;           // إعلان قيد التعديل
   let rejOpen = false;            // قائمة المرفوضة مفتوحة
+  let rejFilter = '';              // بحث الإجابات المرفوضة
+  let bulkSel = new Set();        // إجابات محددة بانتظار المراجعة (إجراءات جماعية)
+  let bulkRejectIds = [];         // إجابات للرفض الجماعي
   let apprFilter = { mission: '', q: '' };
   let missionEditId = null; // مهمة قيد التعديل (مفتوحة أو مجدولة)
   let supDraft = { annTitle: '', annBody: '', idea: {} }; // مسودة حقول المشرف غير المنشورة (تنجى من التحديث التلقائي)
@@ -640,10 +643,17 @@
     const bestCount = approved.filter((x) => x.best && (x.bestAt || 0) >= wkStart).length;
     const weekAuthors = new Set(sup.submissions.filter((x) => (x.reviewedAt || x.at) >= wkStart).map((x) => x.authorId)).size;
     const cur = currentMission();
-    const editingMission = missionEditId ? (sup.missions || []).find((m) => m.id === missionEditId && (m.state === 'open' || m.state === 'scheduled')) : null;
+    const editingMission = missionEditId ? (sup.missions || []).find((m) => m.id === missionEditId && (m.state === 'open' || m.state === 'scheduled' || m.state === 'closed')) : null;
     if (missionEditId && !editingMission) missionEditId = null;
     const bestLimit = sup.bestLimit || BEST_LIMIT;
     const bestLimitMax = bestLimit;
+    bulkSel = new Set([...bulkSel].filter((id) => pending.some((x) => x.id === id)));
+    const weekEnd = wkStart + 7 * 86400000;
+    const fmtDay = (ts) => { try { return new Date(ts).toLocaleDateString('ar', { day: 'numeric', month: 'long' }); } catch (e) { return ''; } };
+    const wkSubmitted = sup.submissions.filter((x) => x.at >= wkStart);
+    const wkApproved = sup.submissions.filter((x) => x.state === 'approved' && (x.reviewedAt || x.at) >= wkStart);
+    const wkParticipantIds = new Set(wkSubmitted.map((x) => x.authorId));
+    const wkPending = sup.submissions.filter((x) => x.state === 'pending').length;
 
     const openReports = (sup.reports || []).filter((r) => r.status === 'open');
     const reportsHTML = openReports.map((r) => {
@@ -661,6 +671,19 @@
       </article>`;
     }).join('') || '<p class="muted" style="margin:10px 0 0;font-size:14px">ما في إبلاغات مفتوحة.</p>';
 
+    const archivedReports = (sup.reports || []).filter((r) => r.status !== 'open');
+    const archivedHTML = archivedReports.map((r) => {
+      const sub = sup.submissions.find((x) => x.id === r.refId);
+      const snippet = sub ? (sub.content.length > 80 ? sub.content.slice(0, 80) + '…' : sub.content) : 'الإجابة انحذفت.';
+      const when = new Date(r.at).toLocaleDateString('ar', { day: 'numeric', month: 'short' });
+      const done = r.status === 'done';
+      return `<article class="review-card done">
+        <header><b>إبلاغ عن إجابة ${esc(sub ? sub.author : '—')}</b><span class="pill ${done ? 'bad' : ''}">${done ? 'حُذفت الإجابة' : 'تُجوهل الإبلاغ'}</span></header>
+        <p>${esc(snippet)}</p>
+        <p class="muted" style="margin:0;font-size:13px"><b>السبب:</b> ${esc(r.reason)} · بلّغ: ${esc(r.reporter || 'طالب')} · ${esc(when)}</p>
+      </article>`;
+    }).join('') || '<p class="muted" style="margin:10px 0 0;font-size:14px">ما في إبلاغات معالجة بعد.</p>';
+
     const draft = readMissionDraft();
     const aiHist = readAiHistory();
     const dOpts = Array.isArray(draft.options) ? draft.options : [];
@@ -668,7 +691,7 @@
     const missionForm = `<form id="mission-form" class="mission-form" novalidate>
         ${missionEditId ? `<div class="ms-preview" id="ms-edit-banner">
           <b>عم تعدّل مهمة موجودة: ${esc((editingMission || {}).title || '')}</b>
-          <p class="hint" style="margin:0">عدّل الحقول وبعدها اضغط حفظ. ${(editingMission || {}).state === 'open' ? 'التغييرات تظهر فوراً للطلاب.' : 'المهمة مجدولة.'}</p>
+          <p class="hint" style="margin:0">عدّل الحقول وبعدها اضغط حفظ. ${(editingMission || {}).state === 'open' ? 'التغييرات تظهر فوراً للطلاب.' : (editingMission || {}).state === 'scheduled' ? 'المهمة مجدولة.' : 'المهمة قديمة ومغلقة؛ التعديل يظهر بالنتائج.'}</p>
           <div class="row"><button type="button" class="btn ghost" data-act="cancel-mission-edit">إلغاء التعديل</button></div>
         </div>` : ''}
         <div class="ms-ai">
@@ -746,8 +769,9 @@
 
     const queue = pending.map((sub) => {
       const m = mission(sub.missionId);
+      const checked = bulkSel.has(sub.id);
       return `<article class="review-card">
-        <header><b>${esc(sub.author)}</b><span class="muted">${esc(m ? m.title : '')}${sub.choice ? ' · ' + esc(choiceLabel(m, sub.choice)) : ''}</span></header>
+        <header><label class="bulk-check"><input type="checkbox" data-bulk="${sub.id}" ${checked ? 'checked' : ''} aria-label="اختار إجابة ${esc(sub.author)}"><b>${esc(sub.author)}</b></label><span class="muted">${esc(m ? m.title : '')}${sub.choice ? ' · ' + esc(choiceLabel(m, sub.choice)) : ''}</span></header>
         <p>${esc(sub.content)}</p>
         <div class="row">
           <button class="btn primary" data-act="approve" data-id="${sub.id}">اعتمد الإجابة</button>
@@ -755,6 +779,12 @@
         </div>
       </article>`;
     }).join('') || '<p class="muted" style="margin:10px 0 0;font-size:14px">ما في إجابات بانتظار المراجعة.</p>';
+    const allChecked = pending.length > 0 && pending.every((x) => bulkSel.has(x.id));
+    const bulkBar = `<div class="filter-bar bulk-bar" id="bulk-bar">
+        <label class="bulk-all"><input type="checkbox" id="bulk-all" ${allChecked ? 'checked' : ''}> تحديد الكل</label>
+        <button class="btn primary" data-act="bulk-approve" ${bulkSel.size ? '' : 'disabled'}>اعتمد المحدد (<span id="bulk-n">${bulkSel.size}</span>)</button>
+        <button class="btn ghost danger" data-act="bulk-reject" ${bulkSel.size ? '' : 'disabled'}>ارفض المحدد</button>
+      </div>`;
 
     const approvedHTML = approved.map((sub) => {
       const m = mission(sub.missionId);
@@ -772,7 +802,8 @@
 
     const rejectedHTML = rejected.map((sub) => {
       const m = mission(sub.missionId);
-      return `<article class="review-card done">
+      const rhay = ((sub.author || '') + ' ' + (sub.content || '') + ' ' + (sub.reason || '')).toLowerCase();
+      return `<article class="review-card done" data-rej data-text="${esc(rhay)}">
         <header><b>${esc(sub.author)}</b><span class="muted">${esc(m ? m.title : '')} · ${esc(fmtWhen(sub.reviewedAt || sub.at))}</span></header>
         <p>${esc(sub.content)}</p>
         ${sub.reason ? `<p class="muted" style="font-size:13px">السبب: ${esc(sub.reason)}</p>` : ''}
@@ -808,7 +839,16 @@
           <button class="btn ghost danger" data-act="cancel-mission" data-id="${m.id}">إلغاء الجدولة</button>
         </div>
       </div>`).join('') || '<p class="muted" style="margin:10px 0 0;font-size:14px">ما في مهام مجدولة.</p>';
-    missionPanel += `<p class="hint" style="margin-top:14px">المهام المجدولة</p>${scheduledHTML}`;
+    const oldMissions = (sup.missions || []).filter((m) => m.state === 'closed').sort((a, b) => b.closesAt - a.closesAt);
+    const oldHTML = oldMissions.map((m) => `<div class="review-card done">
+        <header><b>${esc(m.title)}</b><span class="muted">مغلقة · ${esc(fmtWhen(m.closesAt))}</span></header>
+        <p>${esc(m.desc)}</p>
+        <div class="row">
+          <button class="btn ghost" data-act="edit-mission" data-id="${m.id}">عدّل</button>
+          <button class="btn ghost danger" data-act="del-mission" data-id="${m.id}">احذف</button>
+        </div>
+      </div>`).join('') || '<p class="muted" style="margin:10px 0 0;font-size:14px">ما في مهام قديمة.</p>';
+    missionPanel += `<p class="hint" style="margin-top:14px">المهام المجدولة</p>${scheduledHTML}<p class="hint" style="margin-top:14px">المهام القديمة</p>${oldHTML}`;
 
     const ideasHTML = sup.ideas.map((it) => `<article class="idea-card" data-idea="${it.id}">
       <header><b>${esc(it.week)}</b><span class="muted">اقترحها: ${esc(it.author)}</span></header>
@@ -858,13 +898,15 @@
         ${tab('missions', 'المهام', 0)}
         ${tab('content', 'المحتوى', 0)}
         ${tab('students', 'الطلاب', 0)}
+        ${tab('weekly', 'التقرير', 0)}
         ${tab('settings', 'الإعدادات', 0)}
       </nav>
 
       ${supTab === 'review' ? `
       <section class="card panel">
         <h2>إجابات بانتظار المراجعة</h2>
-        <p class="hint">لا شي يظهر على الشاشة قبل الاعتماد.</p>
+        <p class="hint">لا شي يظهر على الشاشة قبل الاعتماد. فيك تختار أكثر من إجابة وتعتمدها أو ترفضها بضغطة وحدة.</p>
+        ${pending.length ? bulkBar : ''}
         ${queue}
       </section>
 
@@ -883,7 +925,12 @@
         <p class="muted" id="appr-empty" hidden style="margin:10px 0 0;font-size:14px">ما في نتائج مطابقة للفلترة.</p>
         <details class="rej-box" ${rejOpen ? 'open' : ''}>
           <summary>الإجابات المرفوضة والمحذوفة (${rejected.length}) — تراجع أو ترجّعها</summary>
-          ${rejectedHTML || '<p class="muted" style="margin:10px 0 0;font-size:14px">ما في إجابات مرفوضة.</p>'}
+          ${rejected.length ? `<div class="filter-bar">
+            <input type="search" id="rej-q" placeholder="ابحث باسم الطالب أو النص أو سبب الرفض" maxlength="60" value="${esc(rejFilter)}">
+            <span class="hint" id="rej-count" style="margin:0"></span>
+          </div>` : ''}
+          <div id="rej-list">${rejectedHTML || '<p class="muted" style="margin:10px 0 0;font-size:14px">ما في إجابات مرفوضة.</p>'}</div>
+          <p class="muted" id="rej-empty" hidden style="margin:10px 0 0;font-size:14px">ما في نتائج مطابقة للبحث.</p>
         </details>
       </section>` : ''}
 
@@ -892,6 +939,12 @@
         <h2>إبلاغات الطلاب${openReports.length ? ' (' + openReports.length + ')' : ''}</h2>
         <p class="hint">الطالب يبلّغ عن إجابة ظاهرة على الشاشة. راجع الإبلاغ: احذف الإجابة أو تجاهله.</p>
         ${reportsHTML}
+      </section>
+
+      <section class="card panel">
+        <h2>أرشيف الإبلاغات (${archivedReports.length})</h2>
+        <p class="hint">الإبلاغات اللي عالجتها: إما انحذفت الإجابة أو تجاهلت الإبلاغ.</p>
+        ${archivedHTML}
       </section>` : ''}
 
       ${supTab === 'missions' ? `
@@ -947,6 +1000,40 @@
             ${demo ? '' : `<button class="btn ghost danger" data-act="del-student" data-alias="${esc(st.alias)}">احذف الحساب</button>`}
           </article>`;
         }).join('') : '<p class="muted" style="margin:10px 0 0;font-size:14px">ما في طلاب بعد.</p>'}
+      </section>` : ''}
+
+      ${supTab === 'weekly' ? `
+      <section class="card panel">
+        <h2>التقرير الأسبوعي</h2>
+        <p class="hint">الفترة: من ${esc(fmtDay(wkStart))} إلى ${esc(fmtDay(weekEnd))} (الأسبوع يبدأ الأحد 12:00 بالليل بتوقيت بيروت).</p>
+        <div class="stats-row">
+          <div class="stat"><b>${(sup.students || []).length}</b><span>حساب طالب</span></div>
+          <div class="stat ok"><b>${wkParticipantIds.size}</b><span>شاركوا هذا الأسبوع</span></div>
+          <div class="stat"><b>${wkSubmitted.length}</b><span>إجابات وصلت هذا الأسبوع</span></div>
+          <div class="stat ok"><b>${wkApproved.length}</b><span>اعتُمدت هذا الأسبوع</span></div>
+          <div class="stat warn"><b>${wkPending}</b><span>بانتظار المراجعة</span></div>
+          <div class="stat"><b style="font-size:15px">${esc(topMajorTxt)}</b><span>أكثر تخصص مشاركة</span></div>
+        </div>
+        <div class="row" style="margin:6px 0 12px">
+          <button class="btn primary" data-act="export-xls">⬇ صدّر Excel</button>
+        </div>
+        <div class="wk-wrap">
+          <table class="wk-table">
+            <thead><tr><th>الطالب</th><th>التخصص</th><th>السنة</th><th>نقاط الأسبوع</th><th>إجابات الأسبوع</th><th>إجمالي النقاط</th><th>إجمالي الإجابات</th><th>شارك؟</th></tr></thead>
+            <tbody>
+              ${(sup.students || []).map((st) => `<tr>
+                <td><b>${esc(st.alias)}</b></td>
+                <td>${esc(st.major)}</td>
+                <td>${esc(st.year)}</td>
+                <td dir="ltr">${st.weekXp || 0}</td>
+                <td dir="ltr">${st.weekSubs || 0}</td>
+                <td dir="ltr">${st.xp}</td>
+                <td dir="ltr">${st.subs || 0}</td>
+                <td>${(st.weekSubs || 0) > 0 ? '<span class="pill ok">نعم</span>' : '<span class="pill">لا</span>'}</td>
+              </tr>`).join('') || '<tr><td colspan="8" class="muted">ما في طلاب.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
       </section>` : ''}
 
       ${supTab === 'settings' ? `
@@ -1191,6 +1278,43 @@
       if (qEl) qEl.addEventListener('input', onFilter);
       applyApprFilter();
     }
+    const rejQ = $('#rej-q');
+    const rejList = $('#rej-list');
+    const applyRejFilter = () => {
+      if (!rejList) return;
+      const q = (rejQ ? rejQ.value : '').trim().toLowerCase();
+      let shown = 0, total = 0;
+      $$('[data-rej]', rejList).forEach((card) => {
+        total++;
+        const hit = !q || (card.dataset.text || '').includes(q);
+        card.hidden = !hit;
+        if (hit) shown++;
+      });
+      const empty = $('#rej-empty');
+      if (empty) empty.hidden = !(total > 0 && shown === 0);
+      const cnt = $('#rej-count');
+      if (cnt) cnt.textContent = total ? `${shown} من ${total}` : '';
+    };
+    if (rejQ) rejQ.addEventListener('input', () => { rejFilter = rejQ.value; applyRejFilter(); });
+    applyRejFilter();
+    const bulkAll = $('#bulk-all');
+    const updateBulkBar = () => {
+      const n = bulkSel.size;
+      const bn = $('#bulk-n');
+      if (bn) bn.textContent = String(n);
+      $$('#bulk-bar [data-act]').forEach((b) => { b.disabled = n === 0; });
+      if (bulkAll) bulkAll.checked = pending.length > 0 && pending.every((x) => bulkSel.has(x.id));
+    };
+    if (bulkAll) bulkAll.addEventListener('change', () => {
+      bulkSel = bulkAll.checked ? new Set(pending.map((x) => x.id)) : new Set();
+      $$('[data-bulk]').forEach((cb) => { cb.checked = bulkSel.has(cb.dataset.bulk); });
+      updateBulkBar();
+    });
+    $$('[data-bulk]').forEach((cb) => cb.addEventListener('change', () => {
+      if (cb.checked) bulkSel.add(cb.dataset.bulk); else bulkSel.delete(cb.dataset.bulk);
+      updateBulkBar();
+    }));
+    updateBulkBar();
     tickCountdowns();
   }
 
@@ -1205,8 +1329,19 @@
   function openReject(id) {
     const sub = sup && sup.submissions.find((x) => x.id === id);
     if (!sub) return;
+    bulkRejectIds = [];
     rejectId = id;
     $('#reject-name').textContent = sub.author;
+    $('#reject-reason').value = '';
+    $('#reject-dialog').showModal();
+  }
+
+  function openBulkReject() {
+    const ids = [...bulkSel].filter((id) => sup.submissions.some((x) => x.id === id && x.state === 'pending'));
+    if (!ids.length) return;
+    rejectId = null;
+    bulkRejectIds = ids;
+    $('#reject-name').textContent = `${ids.length} إجابات`;
     $('#reject-reason').value = '';
     $('#reject-dialog').showModal();
   }
@@ -1214,10 +1349,36 @@
   function onRejectClose() {
     const dialog = $('#reject-dialog');
     const id = rejectId;
+    const ids = bulkRejectIds;
     rejectId = null;
-    if (dialog.returnValue !== 'confirm' || !id) return;
+    bulkRejectIds = [];
+    if (dialog.returnValue !== 'confirm') return;
     const reason = $('#reject-reason').value.trim();
+    if (ids.length) {
+      const label = $('#reject-name');
+      (async () => {
+        for (const rid of ids) {
+          const ok = await actSup('POST', `/api/submissions/${encodeURIComponent(rid)}/reject`, { reason });
+          if (ok) bulkSel.delete(rid);
+        }
+        renderAll();
+      })();
+      if (label) label.textContent = '';
+      return;
+    }
+    if (!id) return;
     actSup('POST', `/api/submissions/${encodeURIComponent(id)}/reject`, { reason });
+  }
+
+  async function bulkApprove() {
+    const ids = [...bulkSel].filter((id) => sup.submissions.some((x) => x.id === id && x.state === 'pending'));
+    if (!ids.length) return;
+    if (!window.confirm(`نعتمد ${ids.length} إجابة؟ رح تظهر على الشاشة وتنضاف نقاط لصحابها.`)) return;
+    for (const id of ids) {
+      const ok = await actSup('POST', `/api/submissions/${encodeURIComponent(id)}/approve`);
+      if (ok) bulkSel.delete(id);
+    }
+    renderAll();
   }
 
   function openReport(id) {
@@ -1271,6 +1432,58 @@
     renderSupervisor();
     const f = $('#mission-form');
     if (f) f.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  // تصدير التقرير الأسبوعي كملف Excel (SpreadsheetML يفتح مباشرة ببرنامج Excel)
+  function exportWeeklyXls() {
+    if (!sup || !state) return;
+    const x = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
+    const wkStart = state.weekStart || 0;
+    const wkEnd = wkStart + 7 * 86400000;
+    const dstr = (ts) => { try { return new Date(ts).toLocaleDateString('ar', { day: 'numeric', month: 'long', year: 'numeric' }); } catch (e) { return ''; } };
+    const cell = (v, type, style) => `<Cell${style ? ` ss:StyleID="${style}"` : ''}><Data ss:Type="${type || 'String'}">${type === 'Number' ? Number(v) || 0 : x(v)}</Data></Cell>`;
+    const row = (cells) => `<Row>${cells.join('')}</Row>`;
+    const students = sup.students || [];
+    const submitted = sup.submissions.filter((s) => s.at >= wkStart);
+    const approvedWk = sup.submissions.filter((s) => s.state === 'approved' && (s.reviewedAt || s.at) >= wkStart);
+    const pendingN = sup.submissions.filter((s) => s.state === 'pending').length;
+    const partsN = new Set(submitted.map((s) => s.authorId)).size;
+    const rows = [
+      row([cell(`التقرير الأسبوعي — DOMINOS UNIVERSE`, 'String', 'hdr')]),
+      row([cell('الفترة'), cell(`${dstr(wkStart)} - ${dstr(wkEnd)}`)]),
+      row([cell('عدد حسابات الطلاب', 'String'), cell(students.length, 'Number')]),
+      row([cell('شاركوا هذا الأسبوع', 'String'), cell(partsN, 'Number')]),
+      row([cell('إجابات وصلت هذا الأسبوع', 'String'), cell(submitted.length, 'Number')]),
+      row([cell('اعتُمدت هذا الأسبوع', 'String'), cell(approvedWk.length, 'Number')]),
+      row([cell('بانتظار المراجعة', 'String'), cell(pendingN, 'Number')]),
+      row([cell('سقف النقاط الأسبوعي', 'String'), cell(state.weeklyCap || 100, 'Number')]),
+      '<Row/>',
+      row(['الطالب', 'التخصص', 'السنة الدراسية', 'نقاط الأسبوع', 'إجابات الأسبوع', 'إجمالي النقاط', 'إجمالي الإجابات', 'شارك هذا الأسبوع'].map((h) => cell(h, 'String', 'hdr'))),
+      ...students.map((st) => row([
+        cell(st.alias), cell(st.major), cell(st.year),
+        cell(st.weekXp || 0, 'Number'), cell(st.weekSubs || 0, 'Number'),
+        cell(st.xp, 'Number'), cell(st.subs || 0, 'Number'),
+        cell((st.weekSubs || 0) > 0 ? 'نعم' : 'لا'),
+      ])),
+    ].join('');
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+<Styles><Style ss:ID="hdr"><Font ss:Bold="1"/><Interior ss:Color="#DDD9F5" ss:Pattern="Solid"/></Style></Styles>
+<Worksheet ss:Name="التقرير الأسبوعي"><Table>
+<Column ss:Width="130"/><Column ss:Width="110"/><Column ss:Width="100"/><Column ss:Width="80"/><Column ss:Width="90"/><Column ss:Width="80"/><Column ss:Width="90"/><Column ss:Width="90"/>
+${rows}
+</Table></Worksheet></Workbook>`;
+    const blob = new Blob(["\ufeff" + xml], { type: 'application/vnd.ms-excel;charset=utf-8' });
+    const a = document.createElement('a');
+    const d = new Date();
+    const name = `weekly-report-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.xls`;
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+    toast('نزل ملف Excel: ' + name, 4200);
   }
 
   // ---------- SCREEN ----------
@@ -1542,9 +1755,17 @@
         supTab = t.dataset.tab || 'review';
         annEditId = null;
         missionEditId = null;
+        bulkSel = new Set();
+        bulkRejectIds = [];
         renderSupervisor();
         break;
       case 'edit-mission': startEditMission(id); break;
+      case 'del-mission':
+        if (window.confirm('نحذف هذه المهمة القديمة من القوائم؟ إجابات الطلاب عليها بتضل بسجلهم.')) actSup('POST', `/api/missions/${encodeURIComponent(id)}/delete`);
+        break;
+      case 'bulk-approve': bulkApprove(); break;
+      case 'bulk-reject': openBulkReject(); break;
+      case 'export-xls': exportWeeklyXls(); break;
       case 'cancel-mission-edit':
         missionEditId = null;
         clearMissionDraft();
