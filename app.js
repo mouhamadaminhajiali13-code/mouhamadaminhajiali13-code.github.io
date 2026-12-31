@@ -102,6 +102,10 @@
   let studentSig = '';            // بصمة آخر رسم لصفحة الطالب (لتفادي إعادة الرسم بلا داعي)
   let notifInitFor = '';          // آخر طالب حسبنا إشعاراته
   let notifUnreadIds = new Set(); // إشعارات غير مقروءة آخر مرة (لكشف الجديد وإظهار تنبيه)
+  let prevXpFor = '';             // لمين كان آخر رسم (لحركة زيادة النقاط)
+  let prevXpVal = 0;
+  let prevSubStates = {};         // حالة إجابات الطالب آخر رسم (لكشف الاعتماد الجديد)
+  let newlyApprovedIds = new Set(); // إجابات انعتمدت هلق (لحركة الظهور)
 
   async function api(method, path, body, useSup = false) {
     const headers = { 'content-type': 'application/json' };
@@ -377,7 +381,7 @@
 
   function submissionCard(sub, showTitle) {
     const m = mission(sub.missionId);
-    return `<div class="sub-card">
+    return `<div class="sub-card${newlyApprovedIds.has(sub.id) ? ' pop-ok' : ''}">
       <div class="sub-head">
         ${showTitle && m ? `<b>${esc(m.title)}</b>` : ''}
         <span class="sub-state">${statusPill(sub)}</span>
@@ -664,12 +668,20 @@
     const seen = readNotifSeen();
     const notis = studentNotifications(mine);
     const unreadIds = new Set(notis.filter((n) => n.at > seen).map((n) => n.id));
+    const freshIds = new Set();
     if (notifInitFor === ME) {
       const fresh = notis.filter((n) => unreadIds.has(n.id) && !notifUnreadIds.has(n.id));
       if (fresh.length) toast(fresh[0].text + (fresh[0].sub ? ' · ' + fresh[0].sub : ''), 5000);
+      fresh.forEach((n) => freshIds.add(n.id));
     }
     notifInitFor = ME;
     notifUnreadIds = unreadIds;
+    // حركات خفيفة: زيادة النقاط أو اعتماد إجابة جديدة
+    const xpUp = prevXpFor === ME && s.xp > prevXpVal;
+    prevXpFor = ME; prevXpVal = s.xp;
+    newlyApprovedIds = new Set();
+    for (const x of mine) if (prevSubStates[x.id] === 'pending' && x.state === 'approved') newlyApprovedIds.add(x.id);
+    prevSubStates = Object.fromEntries(mine.map((x) => [x.id, x.state]));
 
     let missionHTML = '';
     if (!cur) {
@@ -741,7 +753,7 @@
           <h3>الإشعارات</h3>
           ${unreadIds.size ? `<button type="button" class="link-btn" data-act="notif-read">علّم الكل كمقروء (${unreadIds.size})</button>` : ''}
         </div>
-        <ul class="notif-list">${notis.map((n) => `<li class="${unreadIds.has(n.id) ? 'unread' : ''}">
+        <ul class="notif-list">${notis.map((n) => `<li class="${unreadIds.has(n.id) ? 'unread' : ''}${freshIds.has(n.id) ? ' pop' : ''}">
             <i class="notif-dot ${n.kind}"></i>
             <div><b>${esc(n.text)}</b>${n.sub ? `<span>${esc(n.sub)}</span>` : ''}<em>${esc(fmtWhen(n.at))}</em></div>
           </li>`).join('')}</ul>
@@ -780,7 +792,7 @@
                 <button type="button" class="link-btn hello-out" data-act="logout-student">تسجيل الخروج</button>
               </div>
             </div>
-            <div class="hello-level">
+            <div class="hello-level${xpUp ? ' xp-up' : ''}">
               <div class="lv-row"><span>المستوى ${li + 1} · ${lv.name}</span><b dir="ltr">${s.xp}${nx ? ' / ' + nx.min : ''}</b></div>
               <div class="meter" role="progressbar" aria-label="تقدم المستوى" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div>
               <p class="lv-next">${nextText}</p>
