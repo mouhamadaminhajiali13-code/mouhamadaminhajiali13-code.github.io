@@ -15,25 +15,12 @@ jobs:
         run: |
           set -e
           base=https://dominos-universe-dbi9o1.freebuff.site
-          for f in index.html admin.html app.js app.css; do curl -fsSL "$base/$f" -o "$f"; done
+          for f in index.html admin.html app.js app.css qr.svg; do curl -fsSL "$base/$f" -o "$f"; done
           echo "9dafc58d6f39fedab6e958ba8eaf1dcb6f620da15771b9f0291b8b03942ea69a  index.html" | sha256sum -c -
           echo "214830fcda2c07310bcc09acd5812cccfc09e29e65e2e228327692ff44af8127  admin.html" | sha256sum -c -
-          echo "93658a05f2435552b79db6222d54a4afb1306199ac71b83a04fdb1b7c5da17fd  app.js" | sha256sum -c -
+          echo "ff725983d409708af4304aad40ca3cb51dc57a1bd3d36df45f2203a71014e37a  app.js" | sha256sum -c -
           echo "4d67fb11b10ff002dae61afe9172892caded34c590a9706249188ec762d69d15  app.css" | sha256sum -c -
-      - name: Build QR code for the new link
-        run: |
-          pip install --quiet qrcode
-          python3 - <<'PY'
-          import qrcode
-          qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, border=3)
-          qr.add_data("https://mouhamadaminhajiali13-code.github.io/")
-          qr.make(fit=True)
-          m = qr.get_matrix()
-          n = len(m)
-          d = "".join("M%d,%dh1v1h-1z" % (x, y) for y, row in enumerate(m) for x, v in enumerate(row) if v)
-          svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" shape-rendering="crispEdges" role="img" aria-label="QR"><rect width="%d" height="%d" fill="#ffffff"/><path transform="translate(3,3)" fill="#070a12" d="%s"/></svg>' % (n, n, n, n, d)
-          open("qr.svg", "w").write(svg)
-          PY
+          echo "2b8fd3af485fce03b4e79ce05794ab74f832ae767765eec5680501247026b30e  qr.svg" | sha256sum -c -
       - name: Commit files
         run: |
           git config user.name "github-actions[bot]"
