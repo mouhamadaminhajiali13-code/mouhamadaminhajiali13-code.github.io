@@ -735,6 +735,7 @@
           </section>
           ${notifCard}
           ${annCard}
+          ${cur ? '<div class="zone-head"><span>المهمة الحالية</span></div>' : ''}
           ${missionHTML}
           ${screenCard}
         </div>

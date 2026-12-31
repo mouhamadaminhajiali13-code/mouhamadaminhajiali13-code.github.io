@@ -233,6 +233,9 @@ input[type="radio"] { accent-color: var(--mint); width: 17px; height: 17px; }
 .mt-meta b { color: var(--mint); font-family: "Space Mono", monospace; font-weight: 700; font-size: 12.5px; }
 .mt-meta .mt-done { color: var(--mint); font-weight: 600; }
 
+.zone-head { display: flex; align-items: center; gap: 10px; margin: 4px 2px -4px; color: #cfc4ff; font-size: 12.5px; font-weight: 600; letter-spacing: .02em; }
+.zone-head::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.card.answer-box { border-color: rgba(139, 108, 255, .42); background: linear-gradient(180deg, rgba(139, 108, 255, .10), rgba(255, 255, 255, .02) 65%); box-shadow: 0 14px 34px -22px rgba(139, 108, 255, .65); }
 .answer-box h3 { margin: 0 0 10px; }
 .lbl { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
 .answer-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 12px; }
