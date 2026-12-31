@@ -569,7 +569,6 @@
             <input type="password" id="sup-password" name="password" maxlength="60" required autocomplete="current-password" placeholder="اكتب كلمة السر">
             <button class="btn primary" type="submit">دخول المشرف</button>
           </form>
-          <p class="auth-switch"><a class="link-btn" href="/">صفحة الطالب</a></p>
         </section>
       </div>`;
     const form = $('#sup-login-form');
