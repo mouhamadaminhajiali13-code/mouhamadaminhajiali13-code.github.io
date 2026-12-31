@@ -222,6 +222,24 @@
     try { localStorage.removeItem(ANSWER_DRAFT_KEY); } catch (e) { /* ignore */ }
   }
 
+  // رسائل خطأ تحت الحقول
+  function setFieldErr(form, name, msg) {
+    if (!form) return;
+    const el = $('[data-err="' + name + '"]', form);
+    if (el) { el.textContent = msg || ''; el.hidden = !msg; }
+    const input = form.querySelector('[name="' + name + '"]');
+    if (input) input.classList.toggle('invalid', !!msg);
+  }
+  function clearFieldErrs(form) {
+    if (!form) return;
+    $$('[data-err]', form).forEach((el) => { el.textContent = ''; el.hidden = true; });
+    $$('.invalid', form).forEach((el) => el.classList.remove('invalid'));
+  }
+  function fieldErrFocus(form, name) {
+    const el = form.querySelector('[name="' + name + '"]');
+    if (el && el.focus) { try { el.focus(); } catch (e) { /* ignore */ } }
+  }
+
   function isTypingElsewhere() {
     const a = document.activeElement;
     return !!(a && ['INPUT', 'TEXTAREA', 'SELECT'].includes(a.tagName) && !a.closest('.answer-box'));
@@ -389,18 +407,20 @@
     if (m.format === 'choice') {
       const opts = m.options.map((o) =>
         `<label class="opt"><input type="radio" name="choice" value="${o.id}" required${redo && prev.choice === o.id ? ' checked' : ''}><span>${esc(o.label)}</span></label>`).join('');
-      return `<form class="card answer-box" id="answer-form">
+      return `<form class="card answer-box" id="answer-form" novalidate>
         ${head}
         <fieldset class="opts"><legend class="sr-only">اختر قراراً</legend>${opts}</fieldset>
         <label class="lbl" for="answer-text">برّر اختيارك بجملة</label>
         <textarea id="answer-text" name="text" rows="2" maxlength="200" required placeholder="ليش هذا القرار؟">${old}</textarea>
+        <p class="field-err" data-err="text" hidden></p>
         <div class="answer-foot"><span class="answer-info"><em class="draft-note" data-draft-note hidden>المسودة محفوظة ✓</em><span class="counter" data-counter>0 / 200</span></span><button class="btn primary" type="submit">${btnTxt}</button></div>
       </form>`;
     }
-    return `<form class="card answer-box" id="answer-form">
+    return `<form class="card answer-box" id="answer-form" novalidate>
       ${head}
       <label class="lbl" for="answer-text">اكتب إجابتك</label>
       <textarea id="answer-text" name="text" rows="4" maxlength="${m.maxLen}" required placeholder="جملتان أو ثلاث تكفي…">${old}</textarea>
+      <p class="field-err" data-err="text" hidden></p>
       <div class="answer-foot"><span class="answer-info"><em class="draft-note" data-draft-note hidden>المسودة محفوظة ✓</em><span class="counter" data-counter>0 / ${m.maxLen}</span></span><button class="btn primary" type="submit">${btnTxt}</button></div>
     </form>`;
   }
@@ -428,14 +448,22 @@
         if (c) c.checked = true;
       }
     }
-    ta.addEventListener('input', () => { keepDraft(); upd(); });
-    $$('input[name="choice"]', form).forEach((r) => r.addEventListener('change', keepDraft));
+    ta.addEventListener('input', () => { keepDraft(); upd(); setFieldErr(form, 'text', ''); });
+    $$('input[name="choice"]', form).forEach((r) => r.addEventListener('change', () => { keepDraft(); setFieldErr(form, 'text', ''); }));
     upd();
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (!ta.value.trim()) return;
+      clearFieldErrs(form);
+      if (!ta.value.trim()) {
+        setFieldErr(form, 'text', cur.format === 'choice' ? 'اكتب تبريرك بجملة قبل الإرسال.' : 'اكتب إجابتك أولاً.');
+        fieldErrFocus(form, 'text');
+        return;
+      }
       const choiceEl = form.querySelector('input[name="choice"]:checked');
-      if (cur.format === 'choice' && !choiceEl) { toast('اختر قراراً أولاً.'); return; }
+      if (cur.format === 'choice' && !choiceEl) {
+        setFieldErr(form, 'text', 'اختر قراراً أولاً.');
+        return;
+      }
       const btn = form.querySelector('button[type="submit"]');
       if (btn) btn.disabled = true;
       const ok = await act('POST', '/api/submissions', {
@@ -451,7 +479,7 @@
     const d = $('#pin-dialog');
     if (!d) return;
     const f = $('#pin-form');
-    if (f) f.reset();
+    if (f) { f.reset(); clearFieldErrs(f); }
     if (d.showModal) d.showModal();
   }
 
@@ -459,13 +487,14 @@
     e.preventDefault();
     const f = $('#pin-form');
     if (!f) return;
+    clearFieldErrs(f);
     const cur = $('#pin-cur').value.trim();
     const n1 = $('#pin-new').value.trim();
     const n2 = $('#pin-new2').value.trim();
-    if (!/^\d{4,6}$/.test(cur)) { toast('اكتب رمزك الحالي (4 إلى 6 أرقام).'); return; }
-    if (!/^\d{4,6}$/.test(n1)) { toast('الرمز الجديد لازم يكون من 4 إلى 6 أرقام.'); return; }
-    if (n1 === cur) { toast('الرمز الجديد لازم يختلف عن القديم.'); return; }
-    if (n1 !== n2) { toast('الرمزين الجديدين مش متطابقين.'); return; }
+    if (!/^\d{4,6}$/.test(cur)) { setFieldErr(f, 'cur', 'اكتب رمزك الحالي (4 إلى 6 أرقام).'); fieldErrFocus(f, 'cur'); return; }
+    if (!/^\d{4,6}$/.test(n1)) { setFieldErr(f, 'new', 'الرمز الجديد لازم يكون من 4 إلى 6 أرقام.'); fieldErrFocus(f, 'new'); return; }
+    if (n1 === cur) { setFieldErr(f, 'new', 'الرمز الجديد لازم يختلف عن القديم.'); fieldErrFocus(f, 'new'); return; }
+    if (n1 !== n2) { setFieldErr(f, 'new2', 'الرمزين الجديدين مش متطابقين.'); fieldErrFocus(f, 'new2'); return; }
     const btn = f.querySelector('button[type="submit"]');
     if (btn) btn.disabled = true;
     try {
@@ -483,7 +512,14 @@
         toast('انتهت جلستك. سجّل الدخول من جديد.');
         return;
       }
-      toast(err.message || 'صار خطأ. جرّب مرة ثانية.');
+      if (err.status === 400) {
+        const msg = err.message || 'تحقق من الرمز.';
+        const field = msg.includes('الحالي') ? 'cur' : 'new';
+        setFieldErr(f, field, msg);
+        fieldErrFocus(f, field);
+      } else {
+        toast(err.message || 'صار خطأ. جرّب مرة ثانية.');
+      }
     } finally {
       if (btn) btn.disabled = false;
     }
@@ -517,19 +553,23 @@
   function bindAuthForm(login) {
     const form = $('#auth-form');
     if (!form) return;
+    $$('input', form).forEach((inp) => inp.addEventListener('input', () => setFieldErr(form, inp.name, '')));
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
+      clearFieldErrs(form);
       const alias = form.alias.value.trim();
       const pin = form.pin.value.trim();
-      if (alias.length < 2 || alias.length > 20) { toast('الاسم المستعار لازم يكون بين حرفين و20 حرفاً.'); return; }
-      if (!/^\d{4,6}$/.test(pin)) { toast('الرمز لازم يكون من 4 إلى 6 أرقام.'); return; }
-      const body = { alias, pin };
+      if (alias.length < 2 || alias.length > 20) { setFieldErr(form, 'alias', 'الاسم المستعار لازم يكون بين حرفين و20 حرفاً.'); fieldErrFocus(form, 'alias'); return; }
       if (!login) {
         const major = form.major.value.trim();
+        if (major.length < 2 || major.length > 30) { setFieldErr(form, 'major', 'اكتب تخصصك (حرفين على الأقل).'); fieldErrFocus(form, 'major'); return; }
+      }
+      if (!/^\d{4,6}$/.test(pin)) { setFieldErr(form, 'pin', 'الرمز لازم يكون من 4 إلى 6 أرقام.'); fieldErrFocus(form, 'pin'); return; }
+      const body = { alias, pin };
+      if (!login) {
         const pin2 = form.pin2.value.trim();
-        if (major.length < 2 || major.length > 30) { toast('اكتب تخصصك.'); return; }
-        if (pin2 !== pin) { toast('الرمزين مش متطابقين.'); return; }
-        body.major = major;
+        if (pin2 !== pin) { setFieldErr(form, 'pin2', 'الرمزين مش متطابقين.'); fieldErrFocus(form, 'pin2'); return; }
+        body.major = form.major.value.trim();
         body.year = form.year.value;
       }
       const btn = form.querySelector('button[type="submit"]');
@@ -566,16 +606,20 @@
           <form id="auth-form" class="auth-form" novalidate>
             <label class="lbl" for="auth-alias">الاسم المستعار</label>
             <input type="text" id="auth-alias" name="alias" maxlength="20" minlength="2" required autocomplete="username" placeholder="مثال: قمر">
+            <p class="field-err" data-err="alias" hidden></p>
             ${login ? '' : `
             <label class="lbl" for="auth-major">تخصصك</label>
             <input type="text" id="auth-major" name="major" maxlength="30" minlength="2" required placeholder="مثال: فيزياء">
+            <p class="field-err" data-err="major" hidden></p>
             <label class="lbl" for="auth-year">سنتك الدراسية</label>
             <select id="auth-year" name="year">${yearsOpts}</select>`}
             <label class="lbl" for="auth-pin">الرمز السري</label>
             <input type="password" id="auth-pin" name="pin" inputmode="numeric" maxlength="6" required autocomplete="${login ? 'current-password' : 'new-password'}" placeholder="من 4 إلى 6 أرقام">
+            <p class="field-err" data-err="pin" hidden></p>
             ${login ? '' : `
             <label class="lbl" for="auth-pin2">أعد كتابة الرمز</label>
-            <input type="password" id="auth-pin2" name="pin2" inputmode="numeric" maxlength="6" required placeholder="نفس الرمز مرة ثانية">`}
+            <input type="password" id="auth-pin2" name="pin2" inputmode="numeric" maxlength="6" required placeholder="نفس الرمز مرة ثانية">
+            <p class="field-err" data-err="pin2" hidden></p>`}
             <button class="btn primary" type="submit">${login ? 'دخول' : 'سجّلني وابدأ'}</button>
           </form>
           <p class="auth-switch">${login ? 'ما عندك حساب بعد؟' : 'عندك حساب من قبل؟'}
@@ -2151,7 +2195,7 @@ ${rows}
     }
 
     setInterval(tickCountdowns, 1000);
-    { const pf = $('#pin-form'); if (pf) pf.addEventListener('submit', submitPinChange); }
+    { const pf = $('#pin-form'); if (pf) { pf.addEventListener('submit', submitPinChange); $$('input', pf).forEach((inp) => inp.addEventListener('input', () => setFieldErr(pf, inp.name, ''))); } }
     $('#view-student').innerHTML = '<div class="card"><p class="muted" style="margin:0">جاري تحميل البيانات…</p></div>';
 
     try { studentToken = IS_ADMIN ? '' : (localStorage.getItem(TOKEN_KEY) || ''); } catch (e) { /* ignore */ }

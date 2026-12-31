@@ -78,11 +78,14 @@
     <h3>تغيير الرمز السري</h3>
     <p class="muted">اكتب رمزك الحالي والرمز الجديد (من 4 إلى 6 أرقام).</p>
     <label class="lbl" for="pin-cur">الرمز الحالي</label>
-    <input type="password" id="pin-cur" inputmode="numeric" maxlength="6" required autocomplete="current-password">
+    <input type="password" id="pin-cur" name="cur" inputmode="numeric" maxlength="6" required autocomplete="current-password">
+    <p class="field-err" data-err="cur" hidden></p>
     <label class="lbl" for="pin-new">الرمز الجديد</label>
-    <input type="password" id="pin-new" inputmode="numeric" maxlength="6" required autocomplete="new-password" placeholder="من 4 إلى 6 أرقام">
+    <input type="password" id="pin-new" name="new" inputmode="numeric" maxlength="6" required autocomplete="new-password" placeholder="من 4 إلى 6 أرقام">
+    <p class="field-err" data-err="new" hidden></p>
     <label class="lbl" for="pin-new2">أعد كتابة الرمز الجديد</label>
-    <input type="password" id="pin-new2" inputmode="numeric" maxlength="6" required>
+    <input type="password" id="pin-new2" name="new2" inputmode="numeric" maxlength="6" required>
+    <p class="field-err" data-err="new2" hidden></p>
     <div class="dialog-actions">
       <button type="button" class="btn ghost" data-act="pin-cancel">إلغاء</button>
       <button type="submit" class="btn primary">احفظ الرمز الجديد</button>
