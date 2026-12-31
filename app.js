@@ -97,6 +97,7 @@
   const MISSION_DRAFT_KEY = 'du_mission_draft_v1';
   const AI_HISTORY_KEY = 'du_ai_history_v1';
   let polling = false;
+  let studentSig = '';            // بصمة آخر رسم لصفحة الطالب (لتفادي إعادة الرسم بلا داعي)
 
   async function api(method, path, body, useSup = false) {
     const headers = { 'content-type': 'application/json' };
@@ -275,13 +276,25 @@
     return `${pad(h)}:${pad(mi)}:${pad(se)}`;
   }
 
+  const expiredHandled = new Set(); // مهام خلص وقتها وعملنا تحديث للواجهة بعدها
   function tickCountdowns() {
+    let refreshStudent = false, refreshSup = false, refreshScreen = false;
     $$('[data-countdown]').forEach((el) => {
       const m = mission(el.dataset.countdown);
       if (!m) return;
       const left = m.state === 'open' ? m.closesAt - Date.now() : -1;
       el.textContent = left > 0 ? fmtLeft(left) : 'انتهى الوقت';
+      if (left > 0) expiredHandled.delete(m.id);
+      if (m.state === 'open' && left <= 0 && !expiredHandled.has(m.id)) {
+        expiredHandled.add(m.id);
+        if (view === 'student') refreshStudent = true;
+        else if (view === 'supervisor') refreshSup = true;
+        else if (view === 'screen') refreshScreen = true;
+      }
     });
+    if (refreshStudent) renderStudent();
+    if (refreshSup && !isTypingElsewhere()) renderSupervisor();
+    if (refreshScreen) renderScreen();
   }
 
   let toastTimer = null;
@@ -315,23 +328,29 @@
     </div>`;
   }
 
-  function answerForm(m) {
+  function answerForm(m, prev) {
+    const redo = !!(prev && prev.state === 'rejected');
+    const old = redo ? esc(prev.content || '') : '';
+    const head = redo
+      ? '<h3>إجابتك المعدّلة</h3><p class="sub-note" style="margin:-4px 0 0">المشرف رفض إجابتك الأولى. عدّلها وأرسلها من جديد.</p>'
+      : '<h3>إجابتك</h3>';
+    const btnTxt = redo ? 'أرسل الإجابة المعدّلة' : 'أرسل إجابتي';
     if (m.format === 'choice') {
       const opts = m.options.map((o) =>
-        `<label class="opt"><input type="radio" name="choice" value="${o.id}" required><span>${esc(o.label)}</span></label>`).join('');
+        `<label class="opt"><input type="radio" name="choice" value="${o.id}" required${redo && prev.choice === o.id ? ' checked' : ''}><span>${esc(o.label)}</span></label>`).join('');
       return `<form class="card answer-box" id="answer-form">
-        <h3>إجابتك</h3>
+        ${head}
         <fieldset class="opts"><legend class="sr-only">اختر قراراً</legend>${opts}</fieldset>
         <label class="lbl" for="answer-text">برّر اختيارك بجملة</label>
-        <textarea id="answer-text" name="text" rows="2" maxlength="200" required placeholder="ليش هذا القرار؟"></textarea>
-        <div class="answer-foot"><span class="counter" data-counter>0 / 200</span><button class="btn primary" type="submit">أرسل إجابتي</button></div>
+        <textarea id="answer-text" name="text" rows="2" maxlength="200" required placeholder="ليش هذا القرار؟">${old}</textarea>
+        <div class="answer-foot"><span class="counter" data-counter>0 / 200</span><button class="btn primary" type="submit">${btnTxt}</button></div>
       </form>`;
     }
     return `<form class="card answer-box" id="answer-form">
-      <h3>إجابتك</h3>
+      ${head}
       <label class="lbl" for="answer-text">اكتب إجابتك</label>
-      <textarea id="answer-text" name="text" rows="4" maxlength="${m.maxLen}" required placeholder="جملتان أو ثلاث تكفي…"></textarea>
-      <div class="answer-foot"><span class="counter" data-counter>0 / ${m.maxLen}</span><button class="btn primary" type="submit">أرسل إجابتي</button></div>
+      <textarea id="answer-text" name="text" rows="4" maxlength="${m.maxLen}" required placeholder="جملتان أو ثلاث تكفي…">${old}</textarea>
+      <div class="answer-foot"><span class="counter" data-counter>0 / ${m.maxLen}</span><button class="btn primary" type="submit">${btnTxt}</button></div>
     </form>`;
   }
 
@@ -369,6 +388,65 @@
       if (ok) draft = { missionId: null, text: '', choice: null };
       else if (btn) btn.disabled = false;
     });
+  }
+
+  // ---------- STUDENT: تغيير الرمز السري ----------
+  function openPinDialog() {
+    const d = $('#pin-dialog');
+    if (!d) return;
+    const f = $('#pin-form');
+    if (f) f.reset();
+    if (d.showModal) d.showModal();
+  }
+
+  async function submitPinChange(e) {
+    e.preventDefault();
+    const f = $('#pin-form');
+    if (!f) return;
+    const cur = $('#pin-cur').value.trim();
+    const n1 = $('#pin-new').value.trim();
+    const n2 = $('#pin-new2').value.trim();
+    if (!/^\d{4,6}$/.test(cur)) { toast('اكتب رمزك الحالي (4 إلى 6 أرقام).'); return; }
+    if (!/^\d{4,6}$/.test(n1)) { toast('الرمز الجديد لازم يكون من 4 إلى 6 أرقام.'); return; }
+    if (n1 === cur) { toast('الرمز الجديد لازم يختلف عن القديم.'); return; }
+    if (n1 !== n2) { toast('الرمزين الجديدين مش متطابقين.'); return; }
+    const btn = f.querySelector('button[type="submit"]');
+    if (btn) btn.disabled = true;
+    try {
+      const r = await api('POST', '/api/auth/change-pin', { currentPin: cur, newPin: n1 });
+      const d = $('#pin-dialog');
+      if (d && d.open) d.close();
+      f.reset();
+      toast(r.message || 'تغيّر رمزك السري.');
+    } catch (err) {
+      if (err.status === 401 && studentToken) {
+        const d = $('#pin-dialog');
+        if (d && d.open) d.close();
+        clearStudentSession();
+        await refreshPublic();
+        toast('انتهت جلستك. سجّل الدخول من جديد.');
+        return;
+      }
+      toast(err.message || 'صار خطأ. جرّب مرة ثانية.');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function resetStudentPin(alias) {
+    if (!window.confirm(`نصفّر رمز «${alias}»؟ الرمز القديم ما عاد يشتغل.`)) return;
+    try {
+      const r = await api('POST', '/api/supervisor/students/reset-pin', { alias }, true);
+      window.alert(`الرمز الجديد لـ «${alias}»: ${r.pin}\n\nخبّره فيه، ويقدر يغيّره من صفحته.`);
+      toast(r.message || 'تصفّر الرمز السري.');
+    } catch (e) {
+      if (e.status === 401) {
+        leaveSup();
+        toast('انتهت جلسة المشرف. ادخل كلمة السر من جديد.');
+        return;
+      }
+      toast(e.message || 'صار خطأ. جرّب مرة ثانية.');
+    }
   }
 
   // ---------- STUDENT: تسجيل الدخول ----------
@@ -417,6 +495,7 @@
 
   function renderStudentAuth() {
     const login = authMode === 'login';
+    studentSig = '';
     const yearsOpts = YEARS.map((y) => `<option value="${y}">${y}</option>`).join('');
     $('#view-student').innerHTML = `
       <div class="auth-wrap">
@@ -442,6 +521,7 @@
           </form>
           <p class="auth-switch">${login ? 'ما عندك حساب بعد؟' : 'عندك حساب من قبل؟'}
             <button type="button" class="link-btn" data-act="auth-switch">${login ? 'اعمل حساباً جديداً' : 'سجّل دخولك'}</button></p>
+          ${login ? '<p class="auth-hint">نسيت رمزك؟ اطلب من المشرف يصفّره لك، وبعدها غيّره من صفحتك.</p>' : ''}
         </section>
       </div>`;
     bindAuthForm(login);
@@ -460,6 +540,19 @@
     const expired = cur ? Date.now() > cur.closesAt : false;
     const mine = state.submissions.filter((x) => x.authorId === ME).sort((a, b) => b.at - a.at);
     const myCur = cur ? mine.find((x) => x.missionId === cur.id) : null;
+    const wkStart = state.weekStart || 0;
+
+    // إذا ما تغيّر شي ظاهر للطالب، ما نعيد كتابة الصفحة (ما ترجّ/تومض أثناء القراءة)
+    const sig = JSON.stringify([
+      ME, s.alias, s.major, s.year, s.xp, state.weekXp || 0, state.weeklyCap || 100, wkStart,
+      state.missions,
+      mine.map((x) => [x.id, x.missionId, x.state, x.content, x.reason || '', x.best, x.xp, x.at, x.reviewedAt || 0]),
+      state.submissions.filter((x) => x.state === 'approved').map((x) => [x.id, x.author, x.content, x.best, x.reviewedAt || x.at]),
+      state.badges.map((b) => [b.id, b.name, b.desc, b.gold]),
+      state.userBadges, state.xpEvents, state.announcements, expired ? 1 : 0,
+    ]);
+    if (sig === studentSig && $('#view-student .student-grid')) return;
+    studentSig = sig;
 
     let missionHTML = '';
     if (!cur) {
@@ -482,6 +575,10 @@
       </article>`;
       if (expired) {
         missionHTML += '<div class="card"><p class="muted" style="margin:0">انتهى وقت المشاركة في هذه المهمة.</p></div>';
+        if (myCur) missionHTML += submissionCard(myCur, false);
+      } else if (myCur && myCur.state === 'rejected') {
+        missionHTML += submissionCard(myCur, false);
+        missionHTML += answerForm(cur, myCur);
       } else if (myCur) {
         missionHTML += submissionCard(myCur, false);
       } else {
@@ -490,7 +587,7 @@
     }
 
     const shown = state.submissions
-      .filter((x) => x.state === 'approved')
+      .filter((x) => x.state === 'approved' && (x.reviewedAt || x.at) >= wkStart)
       .sort((a, b) => (b.reviewedAt || b.at) - (a.reviewedAt || a.at))
       .slice(0, 4);
     const screenCard = `<section class="card">
@@ -499,9 +596,15 @@
             <div class="sub-head"><b>${esc(x.author)}</b>${x.best ? '<span class="pill gold">اختيار المشرفين</span>' : ''}</div>
             <p class="sub-body">${esc(x.content)}</p>
             ${x.authorId === ME ? '' : `<button type="button" class="link-btn report-link" data-act="report-open" data-id="${x.id}">إبلاغ عن هذه الإجابة</button>`}
-          </div>`).join('')}</div>` : '<p class="muted" style="margin:0;font-size:14px">ما في إجابات معتمدة على الشاشة بعد.</p>'}
+          </div>`).join('')}</div>` : '<p class="muted" style="margin:0;font-size:14px">ما في إجابات معتمدة هالأسبوع بعد.</p>'}
         <p class="muted" style="margin:10px 0 0;font-size:12.5px">إذا شفت محتوى غير مناسب، بلّغ عنه والمشرف بيراجعه.</p>
       </section>`;
+
+    const anns = state.announcements || [];
+    const annCard = anns.length ? `<section class="card ann-card">
+        <h3>إعلانات المركز</h3>
+        <ul class="stu-ann-list">${anns.map((a) => `<li><b>${esc(a.title)}</b><p>${esc(a.body)}</p></li>`).join('')}</ul>
+      </section>` : '';
 
     const history = mine.filter((x) => !cur || x.missionId !== cur.id).map((x) => submissionCard(x, true)).join('')
       || '<p class="muted" style="margin:0;font-size:14px">ما في إجابات سابقة.</p>';
@@ -525,7 +628,10 @@
             <div class="hello-who">
               <p class="hello-hi">أهلاً <b>${esc(s.alias)}</b></p>
               <p class="hello-meta">${esc(s.major)} · ${esc(s.year)}</p>
-              <button type="button" class="link-btn hello-out" data-act="logout-student">تسجيل الخروج</button>
+              <div class="hello-acts">
+                <button type="button" class="link-btn" data-act="pin-open">تغيير الرمز السري</button>
+                <button type="button" class="link-btn hello-out" data-act="logout-student">تسجيل الخروج</button>
+              </div>
             </div>
             <div class="hello-level">
               <div class="lv-row"><span>المستوى ${li + 1} · ${lv.name}</span><b dir="ltr">${s.xp}${nx ? ' / ' + nx.min : ''}</b></div>
@@ -533,6 +639,7 @@
               <p class="lv-next">${nextText}</p>
             </div>
           </section>
+          ${annCard}
           ${missionHTML}
           ${screenCard}
         </div>
@@ -1014,7 +1121,10 @@
           return `<article class="review-card" data-student="${esc(st.id)}">
             <header><b>${esc(st.alias)}</b><span class="muted">${esc(st.major)} · ${esc(st.year)}</span></header>
             <p style="margin:6px 0 10px">النقاط: <b dir="ltr">${st.xp}</b> · الإجابات: <b dir="ltr">${st.subs || 0}</b>${demo ? ' · حساب عرض تجريبي' : ''}</p>
-            ${demo ? '' : `<button class="btn ghost danger" data-act="del-student" data-alias="${esc(st.alias)}">احذف الحساب</button>`}
+            <div class="row">
+              <button class="btn ghost" data-act="reset-pin" data-alias="${esc(st.alias)}">صفّر الرمز السري</button>
+              ${demo ? '' : `<button class="btn ghost danger" data-act="del-student" data-alias="${esc(st.alias)}">احذف الحساب</button>`}
+            </div>
           </article>`;
         }).join('') : '<p class="muted" style="margin:10px 0 0;font-size:14px">ما في طلاب بعد.</p>'}
       </section>` : ''}
@@ -1822,6 +1932,9 @@ ${rows}
         break;
       }
       case 'restore-ann': actSup('POST', `/api/announcements/${encodeURIComponent(id)}/restore`); break;
+      case 'pin-open': openPinDialog(); break;
+      case 'pin-cancel': { const pd = $('#pin-dialog'); if (pd && pd.open) pd.close(); break; }
+      case 'reset-pin': resetStudentPin(t.dataset.alias || ''); break;
       case 'reopen':
         actSup('POST', `/api/submissions/${encodeURIComponent(id)}/reopen`);
         break;
@@ -1917,6 +2030,7 @@ ${rows}
     }
 
     setInterval(tickCountdowns, 1000);
+    { const pf = $('#pin-form'); if (pf) pf.addEventListener('submit', submitPinChange); }
     $('#view-student').innerHTML = '<div class="card"><p class="muted" style="margin:0">جاري تحميل البيانات…</p></div>';
 
     try { studentToken = IS_ADMIN ? '' : (localStorage.getItem(TOKEN_KEY) || ''); } catch (e) { /* ignore */ }

@@ -73,6 +73,23 @@
   </form>
 </dialog>
 
+<dialog id="pin-dialog" class="dialog">
+  <form id="pin-form" novalidate>
+    <h3>تغيير الرمز السري</h3>
+    <p class="muted">اكتب رمزك الحالي والرمز الجديد (من 4 إلى 6 أرقام).</p>
+    <label class="lbl" for="pin-cur">الرمز الحالي</label>
+    <input type="password" id="pin-cur" inputmode="numeric" maxlength="6" required autocomplete="current-password">
+    <label class="lbl" for="pin-new">الرمز الجديد</label>
+    <input type="password" id="pin-new" inputmode="numeric" maxlength="6" required autocomplete="new-password" placeholder="من 4 إلى 6 أرقام">
+    <label class="lbl" for="pin-new2">أعد كتابة الرمز الجديد</label>
+    <input type="password" id="pin-new2" inputmode="numeric" maxlength="6" required>
+    <div class="dialog-actions">
+      <button type="button" class="btn ghost" data-act="pin-cancel">إلغاء</button>
+      <button type="submit" class="btn primary">احفظ الرمز الجديد</button>
+    </div>
+  </form>
+</dialog>
+
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <script src="app.js"></script>
