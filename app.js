@@ -528,7 +528,7 @@
       try {
         const r = await api('POST', login ? '/api/auth/login' : '/api/auth/register', body);
         studentToken = r.token;
-        try { localStorage.setItem(TOKEN_KEY, studentToken); } catch (e) { /* ignore */ }
+        try { localStorage.setItem(TOKEN_KEY, studentToken); localStorage.setItem('du_last_alias', r.student.alias); } catch (e) { /* ignore */ }
         pendingState = null;
         if (r.state) applyState(r.state); else await loadPublic();
         toast(login ? `أهلاً ${r.student.alias}` : `أهلاً ${r.student.alias}. حسابك جاهز، احفظ اسمك ورمزك للدخول من هاتف ثاني.`);
@@ -544,6 +544,8 @@
     studentSig = '';
     notifInitFor = '';
     notifUnreadIds = new Set();
+    let lastAlias = '';
+    try { lastAlias = localStorage.getItem('du_last_alias') || ''; } catch (e) { /* ignore */ }
     const yearsOpts = YEARS.map((y) => `<option value="${y}">${y}</option>`).join('');
     $('#view-student').innerHTML = `
       <div class="auth-wrap">
@@ -569,6 +571,7 @@
           </form>
           <p class="auth-switch">${login ? 'ما عندك حساب بعد؟' : 'عندك حساب من قبل؟'}
             <button type="button" class="link-btn" data-act="auth-switch">${login ? 'اعمل حساباً جديداً' : 'سجّل دخولك'}</button></p>
+          ${login && lastAlias ? `<p class="auth-hint">آخر مرة دخلت باسم «${esc(lastAlias)}». <button type="button" class="link-btn" data-act="fill-alias">املأ الاسم</button></p>` : ''}
           ${login ? '<p class="auth-hint">نسيت رمزك؟ اطلب من المشرف يصفّره لك، وبعدها غيّره من صفحتك.</p>' : ''}
         </section>
       </div>`;
@@ -2029,6 +2032,13 @@ ${rows}
         break;
       }
       case 'restore-ann': actSup('POST', `/api/announcements/${encodeURIComponent(id)}/restore`); break;
+      case 'fill-alias': {
+        const al = $('#auth-alias');
+        let la = '';
+        try { la = localStorage.getItem('du_last_alias') || ''; } catch (e) { /* ignore */ }
+        if (al && la) { al.value = la; al.focus(); }
+        break;
+      }
       case 'notif-read':
         try { localStorage.setItem(notifSeenKey(), String(Date.now())); } catch (e) { /* ignore */ }
         renderStudent(true);
