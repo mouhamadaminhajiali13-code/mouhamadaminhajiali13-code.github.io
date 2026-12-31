@@ -1530,7 +1530,7 @@ ${rows}
       <div class="tv-join">
         <div class="tv-qr"><img src="qr.svg" alt="رمز QR يفتح موقع دومينز يونيفرس" width="512" height="512"></div>
         <p>امسح الرمز بكاميرا هاتفك ويطلع لك الموقع مباشرة</p>
-        <b class="tv-url" dir="ltr">dominos-universe-<wbr>dbi9o1.freebuff.site</b>
+        <b class="tv-url" dir="ltr">mouhamadaminhajiali13-code.<wbr>github.io</b>
         <small>أو اكتب العنوان في متصفح الهاتف</small>
       </div>
     </div>`;
