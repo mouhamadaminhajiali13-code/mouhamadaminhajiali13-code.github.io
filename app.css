@@ -231,6 +231,7 @@ input[type="radio"] { accent-color: var(--mint); width: 17px; height: 17px; }
 .mt-body p { margin: 0 0 14px; color: #c6cfdf; font-size: 15px; }
 .mt-meta { display: flex; flex-wrap: wrap; gap: 6px 20px; font-size: 13.5px; color: var(--muted); }
 .mt-meta b { color: var(--mint); font-family: "Space Mono", monospace; font-weight: 700; font-size: 12.5px; }
+.mt-meta .mt-done { color: var(--mint); font-weight: 600; }
 
 .answer-box h3 { margin: 0 0 10px; }
 .lbl { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }

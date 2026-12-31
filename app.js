@@ -604,6 +604,8 @@
           <div class="mt-meta">
             <span>تغلق خلال <b data-countdown="${cur.id}"></b></span>
             <span>${xpBase(cur)} نقطة عند الاعتماد</span>
+            <span>${cur.participants ? `${cur.participants} طالب شاركوا فيها` : 'كون أول واحد يشارك'}</span>
+            ${myCur ? '<span class="mt-done">قدّمت إجابتك ✓</span>' : ''}
           </div>
         </div>
       </article>`;
