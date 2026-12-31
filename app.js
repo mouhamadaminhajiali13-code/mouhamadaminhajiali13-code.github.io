@@ -629,7 +629,7 @@
 
     let missionHTML = '';
     if (!cur) {
-      missionHTML = '<div class="card"><p class="muted" style="margin:0">ما في مهمة مفتوحة حالياً. انتظر المهمة الجاية.</p></div>';
+      missionHTML = '<div class="card m-msg"><p class="muted" style="margin:0">ما في مهمة مفتوحة حالياً. انتظر المهمة الجاية.</p></div>';
     } else {
       const t = TYPES[cur.type];
       missionHTML = `<article class="mission-tile">
@@ -649,7 +649,7 @@
         </div>
       </article>`;
       if (expired) {
-        missionHTML += '<div class="card"><p class="muted" style="margin:0">انتهى وقت المشاركة في هذه المهمة.</p></div>';
+        missionHTML += '<div class="card m-msg"><p class="muted" style="margin:0">انتهى وقت المشاركة في هذه المهمة.</p></div>';
         if (myCur) missionHTML += submissionCard(myCur, false);
       } else if (myCur && myCur.state === 'rejected') {
         missionHTML += submissionCard(myCur, false);
@@ -665,7 +665,7 @@
       .filter((x) => x.state === 'approved' && (x.reviewedAt || x.at) >= wkStart)
       .sort((a, b) => (b.reviewedAt || b.at) - (a.reviewedAt || a.at))
       .slice(0, 4);
-    const screenCard = `<section class="card">
+    const screenCard = `<section class="card screen-card">
         <h3>على الشاشة هالأسبوع</h3>
         ${shown.length ? `<div class="stack">${shown.map((x) => `<div class="sub-card">
             <div class="sub-head"><b>${esc(x.author)}</b>${x.best ? '<span class="pill gold">اختيار المشرفين</span>' : ''}</div>
@@ -682,7 +682,7 @@
     const wkTxt = wkLeft > 0 ? `باقي لك ${wkLeft} نقطة على السقف الأسبوعي` : 'وصلت للسقف الأسبوعي — نقاط جديدة بتبلّش الأسبوع الجاي';
 
     const lb = state.leaderboard || [];
-    const lbCard = `<section class="card">
+    const lbCard = `<section class="card lb-card">
         <h3>أفضل الطلاب</h3>
         ${lb.length ? `<ol class="lb-list">${lb.map((r, i) => `<li class="${r.me ? 'me' : ''}">
             <span class="lb-rank ${i < 3 ? 'top' : ''}">${i + 1}</span>
@@ -749,16 +749,16 @@
           ${screenCard}
         </div>
         <aside class="col-side">
-          <section class="card">
+          <section class="card hist-card">
             <h3>إجاباتي</h3>
             <div class="stack">${history}</div>
           </section>
           ${lbCard}
-          <section class="card">
+          <section class="card badges-card">
             <h3>إنجازاتي</h3>
             <ul class="badges">${badges}</ul>
           </section>
-          <section class="card">
+          <section class="card xp-card">
             <h3>سجل النقاط</h3>
             <div class="week-meter">
               <div class="wm-row"><span>هذا الأسبوع</span><b dir="ltr">${wkUsed} / ${wkCap}</b></div>

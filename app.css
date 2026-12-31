@@ -627,6 +627,25 @@ input[type="radio"] { accent-color: var(--mint); width: 17px; height: 17px; }
   .idea-form .btn { justify-self: start; }
 }
 
+/* على الهاتف: ترتيب أقسام صفحة الطالب بحيث «إجاباتي» تجي بعد المهمة مباشرة */
+@media (max-width: 900px) {
+  .student-grid { display: flex; flex-direction: column; gap: 16px; align-items: stretch; }
+  .student-grid > .col-main, .student-grid > .col-side { display: contents; }
+  .student-grid > .col-main > .hello { order: 1; }
+  .student-grid .notif-card { order: 2; }
+  .student-grid .ann-card { order: 3; }
+  .student-grid .zone-head { order: 4; }
+  .student-grid .mission-tile { order: 5; }
+  .student-grid .col-main > .answer-box,
+  .student-grid .col-main > .sub-card,
+  .student-grid .col-main > .m-msg { order: 6; }
+  .student-grid .hist-card { order: 7; }
+  .student-grid .screen-card { order: 8; }
+  .student-grid .lb-card { order: 9; }
+  .student-grid .badges-card { order: 10; }
+  .student-grid .xp-card { order: 11; }
+}
+
 @media (max-width: 720px) {
   .tv { aspect-ratio: auto; min-height: 66vh; width: 100%; max-height: none; }
   .tv-split { grid-template-columns: 1fr; }
