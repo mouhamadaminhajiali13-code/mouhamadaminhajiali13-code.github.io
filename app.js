@@ -78,7 +78,7 @@
   let screenTimer = null;
   let rejectId = null;
   let reportId = null;
-  let draft = { missionId: null, text: '', choice: null };
+  let draft = { missionId: null, text: '', choice: null, studentId: '' };
   let pendingState = null;
   let pendingSup = null;
   let supTab = 'review';          // تبويب لوحة المشرف: review | reports | missions | content | students | weekly | settings
@@ -97,6 +97,7 @@
   const MISSION_DRAFT_KEY = 'du_mission_draft_v1';
   const AI_HISTORY_KEY = 'du_ai_history_v1';
   const NOTIF_KEY = 'du_notif_seen_';
+  const ANSWER_DRAFT_KEY = 'du_answer_draft_v1';
   let polling = false;
   let studentSig = '';            // بصمة آخر رسم لصفحة الطالب (لتفادي إعادة الرسم بلا داعي)
   let notifInitFor = '';          // آخر طالب حسبنا إشعاراته
@@ -198,6 +199,27 @@
       toast(e.message || 'صار خطأ. جرّب مرة ثانية.');
       return false;
     }
+  }
+
+  // مسودة الإجابة تتحفظ على الجهاز حتى لو سكّر الطالب الصفحة أو رجع بعدين
+  function readAnswerDraft() {
+    try {
+      const d = JSON.parse(localStorage.getItem(ANSWER_DRAFT_KEY) || 'null');
+      if (d && typeof d === 'object' && typeof d.missionId === 'string') {
+        return { missionId: d.missionId, text: String(d.text || ''), choice: d.choice || null, studentId: d.studentId || '' };
+      }
+    } catch (e) { /* ignore */ }
+    return { missionId: null, text: '', choice: null, studentId: '' };
+  }
+  function saveAnswerDraft() {
+    try {
+      if (draft.text || draft.choice) localStorage.setItem(ANSWER_DRAFT_KEY, JSON.stringify(draft));
+      else localStorage.removeItem(ANSWER_DRAFT_KEY);
+    } catch (e) { /* ignore */ }
+  }
+  function clearAnswerDraft() {
+    draft = { missionId: null, text: '', choice: null, studentId: '' };
+    try { localStorage.removeItem(ANSWER_DRAFT_KEY); } catch (e) { /* ignore */ }
   }
 
   function isTypingElsewhere() {
@@ -363,14 +385,14 @@
         <fieldset class="opts"><legend class="sr-only">اختر قراراً</legend>${opts}</fieldset>
         <label class="lbl" for="answer-text">برّر اختيارك بجملة</label>
         <textarea id="answer-text" name="text" rows="2" maxlength="200" required placeholder="ليش هذا القرار؟">${old}</textarea>
-        <div class="answer-foot"><span class="counter" data-counter>0 / 200</span><button class="btn primary" type="submit">${btnTxt}</button></div>
+        <div class="answer-foot"><span class="answer-info"><em class="draft-note" data-draft-note hidden>المسودة محفوظة ✓</em><span class="counter" data-counter>0 / 200</span></span><button class="btn primary" type="submit">${btnTxt}</button></div>
       </form>`;
     }
     return `<form class="card answer-box" id="answer-form">
       ${head}
       <label class="lbl" for="answer-text">اكتب إجابتك</label>
       <textarea id="answer-text" name="text" rows="4" maxlength="${m.maxLen}" required placeholder="جملتان أو ثلاث تكفي…">${old}</textarea>
-      <div class="answer-foot"><span class="counter" data-counter>0 / ${m.maxLen}</span><button class="btn primary" type="submit">${btnTxt}</button></div>
+      <div class="answer-foot"><span class="answer-info"><em class="draft-note" data-draft-note hidden>المسودة محفوظة ✓</em><span class="counter" data-counter>0 / ${m.maxLen}</span></span><button class="btn primary" type="submit">${btnTxt}</button></div>
     </form>`;
   }
 
@@ -379,13 +401,18 @@
     if (!form) return;
     const ta = $('#answer-text', form);
     const counter = $('[data-counter]', form);
+    const note = $('[data-draft-note]', form);
     const max = cur.maxLen || 200;
     const keepDraft = () => {
       const c = form.querySelector('input[name="choice"]:checked');
-      draft = { missionId: cur.id, text: ta.value, choice: c ? c.value : null };
+      draft = { missionId: cur.id, text: ta.value, choice: c ? c.value : null, studentId: ME };
+      saveAnswerDraft();
     };
-    const upd = () => { if (counter) counter.textContent = `${ta.value.length} / ${max}`; };
-    if (draft.missionId === cur.id) {
+    const upd = () => {
+      if (counter) counter.textContent = `${ta.value.length} / ${max}`;
+      if (note) note.hidden = !ta.value.trim();
+    };
+    if (draft.missionId === cur.id && (!draft.studentId || draft.studentId === ME)) {
       ta.value = draft.text || '';
       if (draft.choice) {
         const c = form.querySelector(`input[name="choice"][value="${draft.choice}"]`);
@@ -405,7 +432,7 @@
       const ok = await act('POST', '/api/submissions', {
         missionId: cur.id, content: ta.value.trim(), choice: choiceEl ? choiceEl.value : null,
       });
-      if (ok) draft = { missionId: null, text: '', choice: null };
+      if (ok) clearAnswerDraft();
       else if (btn) btn.disabled = false;
     });
   }
@@ -473,7 +500,7 @@
   async function logoutStudent() {
     try { await api('POST', '/api/auth/logout'); } catch (e) { /* ignore */ }
     clearStudentSession();
-    draft = { missionId: null, text: '', choice: null };
+    clearAnswerDraft();
     await refreshPublic();
     toast('خرجت من حسابك.');
   }
@@ -502,7 +529,6 @@
         const r = await api('POST', login ? '/api/auth/login' : '/api/auth/register', body);
         studentToken = r.token;
         try { localStorage.setItem(TOKEN_KEY, studentToken); } catch (e) { /* ignore */ }
-        draft = { missionId: null, text: '', choice: null };
         pendingState = null;
         if (r.state) applyState(r.state); else await loadPublic();
         toast(login ? `أهلاً ${r.student.alias}` : `أهلاً ${r.student.alias}. حسابك جاهز، احفظ اسمك ورمزك للدخول من هاتف ثاني.`);
@@ -553,6 +579,7 @@
     if (!state) return;
     if (!studentToken || !state.student) { renderStudentAuth(); return; }
     const s = state.student;
+    if (draft.studentId && draft.studentId !== ME) clearAnswerDraft();
     const li = levelOf(s.xp);
     const lv = LEVELS[li];
     const nx = LEVELS[li + 1];
@@ -2108,6 +2135,7 @@ ${rows}
     $('#view-student').innerHTML = '<div class="card"><p class="muted" style="margin:0">جاري تحميل البيانات…</p></div>';
 
     try { studentToken = IS_ADMIN ? '' : (localStorage.getItem(TOKEN_KEY) || ''); } catch (e) { /* ignore */ }
+    if (!IS_ADMIN) draft = readAnswerDraft();
     try { supToken = sessionStorage.getItem(SUP_KEY) || ''; } catch (e) { /* ignore */ }
     if (!IS_ADMIN) supToken = '';
     try { localStorage.removeItem('du_student_id'); localStorage.removeItem('du_demo_v1'); } catch (e) { /* ignore */ }
