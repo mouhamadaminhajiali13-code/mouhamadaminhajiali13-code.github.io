@@ -16,10 +16,10 @@ jobs:
           set -e
           base=https://dominos-universe-dbi9o1.freebuff.site
           for f in index.html admin.html app.js app.css qr.svg; do curl -fsSL "$base/$f" -o "$f"; done
-          echo "c109e5aa62fbf97442785f3be0bbe26ad8dcc4c741137729700d0b53bd467729  index.html" | sha256sum -c -
+          echo "6ed7716e68230fc54e858fcdd21eaebdcec23c9868e8cb8ce9a4085cba09b935  index.html" | sha256sum -c -
           echo "214830fcda2c07310bcc09acd5812cccfc09e29e65e2e228327692ff44af8127  admin.html" | sha256sum -c -
-          echo "0c93efb2b73a3ae6fb2e49c82c8d2b10b51aa43b3b9aecb48bcaa9432dec9225  app.js" | sha256sum -c -
-          echo "6906c3c75df19fe978cc3403ec642a597575df290e46fc59b75467e32d55d2aa  app.css" | sha256sum -c -
+          echo "1c977b035cae472a7b32266e4587e431e81cd5fb9e89e9e4cbf459cbb60f06b6  app.js" | sha256sum -c -
+          echo "41a6f9f9664d2172d473fd297dc3d34f0d85ce84173e2d2d16235609589ec0fa  app.css" | sha256sum -c -
           echo "2b8fd3af485fce03b4e79ce05794ab74f832ae767765eec5680501247026b30e  qr.svg" | sha256sum -c -
       - name: Commit files
         run: |
