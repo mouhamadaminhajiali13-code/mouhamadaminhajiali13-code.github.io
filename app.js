@@ -571,7 +571,7 @@
       mine.map((x) => [x.id, x.missionId, x.state, x.content, x.reason || '', x.best, x.xp, x.at, x.reviewedAt || 0]),
       state.submissions.filter((x) => x.state === 'approved').map((x) => [x.id, x.author, x.content, x.best, x.reviewedAt || x.at]),
       state.badges.map((b) => [b.id, b.name, b.desc, b.gold]),
-      state.userBadges, state.xpEvents, state.announcements, expired ? 1 : 0,
+      state.userBadges, state.xpEvents, state.announcements, state.leaderboard || [], expired ? 1 : 0,
       readNotifSeen(),
     ]);
     if (!force && sig === studentSig && $('#view-student .student-grid')) return;
@@ -640,6 +640,17 @@
     const wkPct = Math.min(100, Math.round((wkUsed / wkCap) * 100));
     const wkTxt = wkLeft > 0 ? `باقي لك ${wkLeft} نقطة على السقف الأسبوعي` : 'وصلت للسقف الأسبوعي — نقاط جديدة بتبلّش الأسبوع الجاي';
 
+    const lb = state.leaderboard || [];
+    const lbCard = `<section class="card">
+        <h3>أفضل الطلاب</h3>
+        ${lb.length ? `<ol class="lb-list">${lb.map((r, i) => `<li class="${r.me ? 'me' : ''}">
+            <span class="lb-rank ${i < 3 ? 'top' : ''}">${i + 1}</span>
+            <b>${esc(r.alias)}${r.me ? ' <em>(أنت)</em>' : ''}</b>
+            <span class="lb-xp" dir="ltr">${r.xp}</span>
+          </li>`).join('')}</ol>` : '<p class="muted" style="margin:0;font-size:14px">ما في نقاط بعد.</p>'}
+        <p class="muted" style="margin:10px 0 0;font-size:12.5px">الترتيب حسب مجموع النقاط والأسماء مستعارة.</p>
+      </section>`;
+
     const notifCard = notis.length ? `<section class="card notif-card">
         <div class="notif-head">
           <h3>الإشعارات</h3>
@@ -700,6 +711,7 @@
             <h3>إجاباتي</h3>
             <div class="stack">${history}</div>
           </section>
+          ${lbCard}
           <section class="card">
             <h3>إنجازاتي</h3>
             <ul class="badges">${badges}</ul>
