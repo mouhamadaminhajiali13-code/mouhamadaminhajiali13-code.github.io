@@ -81,7 +81,8 @@
   let draft = { missionId: null, text: '', choice: null };
   let pendingState = null;
   let pendingSup = null;
-  let supTab = 'review';          // تبويب لوحة المشرف: review | reports | missions | content | settings
+  let supTab = 'review';          // تبويب لوحة المشرف: review | reports | missions | content | students | weekly | settings
+  let supNavOpen = false;         // قائمة أقسام لوحة المشرف الجانبية (سلايد من اليمين)
   let annEditId = null;           // إعلان قيد التعديل
   let rejOpen = false;            // قائمة المرفوضة مفتوحة
   let rejFilter = '';              // بحث الإجابات المرفوضة
@@ -880,8 +881,14 @@
     const topMajorTxt = sup.topMajor && sup.topMajor.major ? `${sup.topMajor.major} (${sup.topMajor.n})` : '—';
 
     $('#view-supervisor').innerHTML = `
-      <h1 class="page-title">لوحة المشرف</h1>
-      <p class="page-lead">هنا يُراجع كل شي قبل ما يوصل للشاشة. اعتمد إجابة، ثم روح لتبويب الشاشة وشوف كيف ظهرت.</p>
+      <div class="sup-head">
+        <h1 class="page-title">لوحة المشرف</h1>
+        <div class="sup-head-actions">
+          <button type="button" class="icon-btn sup-icon-btn" data-act="toggle-sup-nav" aria-label="أقسام لوحة المشرف" aria-controls="sup-drawer" aria-expanded="${supNavOpen ? 'true' : 'false'}" title="أقسام لوحة المشرف">☰</button>
+          <button type="button" class="icon-btn sup-icon-btn" data-act="sup-tab" data-tab="settings" aria-label="الإعدادات" title="الإعدادات">⚙️</button>
+        </div>
+      </div>
+      <p class="page-lead">هنا يُراجع كل شي قبل ما يوصل للشاشة. اعتمد إجابة، ثم افتح قسم الشاشة من القائمة ☰ وشوف كيف ظهرت.</p>
 
       <div class="stats-row">
         <div class="stat warn"><b>${pending.length}</b><span>بانتظار المراجعة</span></div>
@@ -892,16 +899,23 @@
         <div class="stat"><b style="font-size:15px">${esc(topMajorTxt)}</b><span>أكثر تخصص مشاركة</span></div>
       </div>
 
-      <nav class="sup-tabs" role="tablist" aria-label="أقسام لوحة المشرف">
-        ${tab('review', 'المراجعة', pending.length)}
-        ${tab('reports', 'الإبلاغات', openReports.length)}
-        ${tab('missions', 'المهام', 0)}
-        ${tab('content', 'المحتوى', 0)}
-        ${tab('students', 'الطلاب', 0)}
-        ${tab('weekly', 'التقرير', 0)}
-        <button type="button" role="tab" class="sup-tab" data-act="goto-screen" aria-selected="false">الشاشة</button>
-        ${tab('settings', 'الإعدادات', 0)}
-      </nav>
+      <div class="sup-drawer-backdrop ${supNavOpen ? 'open' : ''}" data-act="toggle-sup-nav" aria-hidden="true"></div>
+      <aside id="sup-drawer" class="sup-drawer ${supNavOpen ? 'open' : ''}" aria-label="أقسام لوحة المشرف">
+        <div class="sup-drawer-head">
+          <b>أقسام لوحة المشرف</b>
+          <button type="button" class="icon-btn" data-act="toggle-sup-nav" aria-label="إغلاق القائمة" title="إغلاق">✕</button>
+        </div>
+        <nav class="sup-tabs sup-tabs-v" role="tablist" aria-label="أقسام لوحة المشرف">
+          ${tab('review', 'المراجعة', pending.length)}
+          ${tab('reports', 'الإبلاغات', openReports.length)}
+          ${tab('missions', 'المهام', 0)}
+          ${tab('content', 'المحتوى', 0)}
+          ${tab('students', 'الطلاب', 0)}
+          ${tab('weekly', 'التقرير', 0)}
+          <button type="button" role="tab" class="sup-tab" data-act="goto-screen" aria-selected="false">الشاشة</button>
+          ${tab('settings', 'الإعدادات', 0)}
+        </nav>
+      </aside>
 
       ${supTab === 'review' ? `
       <section class="card panel">
@@ -1752,15 +1766,20 @@ ${rows}
       case 'close-mission': closeMission(); break;
       case 'open-mission': openMission(); break;
       case 'save-idea': saveIdea(id); break;
+      case 'toggle-sup-nav':
+        supNavOpen = !supNavOpen;
+        renderSupervisor();
+        break;
       case 'sup-tab':
         supTab = t.dataset.tab || 'review';
+        supNavOpen = false;
         annEditId = null;
         missionEditId = null;
         bulkSel = new Set();
         bulkRejectIds = [];
         renderSupervisor();
         break;
-      case 'goto-screen': showView('screen'); break;
+      case 'goto-screen': supNavOpen = false; showView('screen'); break;
       case 'edit-mission': startEditMission(id); break;
       case 'del-mission':
         if (window.confirm('نحذف هذه المهمة القديمة من القوائم؟ إجابات الطلاب عليها بتضل بسجلهم.')) actSup('POST', `/api/missions/${encodeURIComponent(id)}/delete`);
