@@ -634,6 +634,12 @@
         <p class="muted" style="margin:10px 0 0;font-size:12.5px">إذا شفت محتوى غير مناسب، بلّغ عنه والمشرف بيراجعه.</p>
       </section>`;
 
+    const wkUsed = Math.max(0, state.weekXp || 0);
+    const wkCap = state.weeklyCap || 100;
+    const wkLeft = Math.max(0, wkCap - wkUsed);
+    const wkPct = Math.min(100, Math.round((wkUsed / wkCap) * 100));
+    const wkTxt = wkLeft > 0 ? `باقي لك ${wkLeft} نقطة على السقف الأسبوعي` : 'وصلت للسقف الأسبوعي — نقاط جديدة بتبلّش الأسبوع الجاي';
+
     const notifCard = notis.length ? `<section class="card notif-card">
         <div class="notif-head">
           <h3>الإشعارات</h3>
@@ -700,7 +706,11 @@
           </section>
           <section class="card">
             <h3>سجل النقاط</h3>
-            <p class="muted" style="margin:-6px 0 10px;font-size:12.5px">هذا الأسبوع: <b dir="ltr">${state.weekXp || 0} / ${state.weeklyCap || 100}</b> نقطة</p>
+            <div class="week-meter">
+              <div class="wm-row"><span>هذا الأسبوع</span><b dir="ltr">${wkUsed} / ${wkCap}</b></div>
+              <div class="meter wk" role="progressbar" aria-label="نقاط الأسبوع" aria-valuemin="0" aria-valuemax="${wkCap}" aria-valuenow="${wkUsed}"><i style="width:${wkPct}%"></i></div>
+              <p class="wm-note">${wkTxt}</p>
+            </div>
             <ul class="xplog">${log}</ul>
           </section>
         </aside>
