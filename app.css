@@ -423,6 +423,9 @@ input[type="radio"] { accent-color: var(--mint); width: 17px; height: 17px; }
 
 /* ---------- SCREEN (TV) ---------- */
 .view-screen { padding-top: 22px; }
+/* أدوات الشاشة مخفية عن الطلاب؛ تظهر بعد 3 نقرات على شعار الموقع فوق أو 3 لمسات */
+.screen-shell:not(.chrome-on) .tv-bar,
+.screen-shell:not(.chrome-on) .screen-note { display: none; }
 
 .screen-shell { width: 100%; }
 

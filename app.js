@@ -83,6 +83,9 @@
   let pendingSup = null;
   let supTab = 'review';          // تبويب لوحة المشرف: review | reports | missions | content | students | weekly | settings
   let supNavOpen = false;         // قائمة أقسام لوحة المشرف الجانبية (سلايد من اليمين)
+  let screenChrome = false;       // أزرار التحكم بالشاشة (مخفية عن الطلاب افتراضياً)
+  let screenChromeTaps = [];      // نقرات متتابعة على الشعار لكشف الأزرار
+  let screenChromeTimer = null;
   let annEditId = null;           // إعلان قيد التعديل
   let rejOpen = false;            // قائمة المرفوضة مفتوحة
   let rejFilter = '';              // بحث الإجابات المرفوضة
@@ -1651,7 +1654,7 @@ ${rows}
     }).join('');
 
     box.innerHTML = `
-      <div class="screen-shell">
+      <div class="screen-shell ${screenChrome ? 'chrome-on' : ''}">
         <div class="tv" id="tv">
           <div class="tv-top"><span class="tv-brand">DOMINOS UNIVERSE</span><span class="tv-mode">${mode.label}</span></div>
           <div class="tv-stage">${mode.html()}</div>
@@ -1662,6 +1665,7 @@ ${rows}
           <div class="tv-ctrls">
             <button type="button" class="btn ghost" data-act="pause">${screenPaused ? 'متابعة التبديل' : 'إيقاف التبديل'}</button>
             <button type="button" class="btn ghost" data-act="fs">ملء الشاشة</button>
+            <button type="button" class="btn ghost" data-act="hide-chrome">إخفاء الأدوات</button>
           </div>
         </div>
         <p class="screen-note">الشاشة للعرض فقط. جرّب: اعتمد إجابة في تبويب المشرف ثم ارجع هنا.</p>
@@ -1683,21 +1687,35 @@ ${rows}
     }, ROTATE_MS);
   }
 
+  function setScreenChrome(on) {
+    screenChrome = !!on;
+    if (screenChromeTimer) { clearTimeout(screenChromeTimer); screenChromeTimer = null; }
+    if (screenChrome) {
+      screenChromeTimer = setTimeout(() => {
+        screenChrome = false;
+        screenChromeTimer = null;
+        updateNav();
+        if (view === 'screen') renderScreen();
+      }, 20000);
+    }
+    updateNav();
+    if (view === 'screen') renderScreen();
+  }
+
   function toggleFullscreen() {
-    const el = $('#view-screen');
     if (document.fullscreenElement) {
       if (document.exitFullscreen) document.exitFullscreen();
-    } else if (el.requestFullscreen) {
-      el.requestFullscreen().catch(() => {});
+    } else if (document.documentElement.requestFullscreen) {
+      document.documentElement.requestFullscreen().catch(() => {});
     }
   }
 
-  // التبويبات تظهر بس بصفحة المشرف الخاصة: «المشرف» و«الشاشة».
+  // زر تبديل الدور يظهر بصفحة المشرف، وعالشاشة بس بعد كشف الأدوات بنقر الشعار 3 مرات.
   function updateNav() {
     const sw = $('.role-switch');
     if (!sw) return;
     const isSup = !!(IS_ADMIN && supToken && sup);
-    sw.hidden = !isSup;
+    sw.hidden = !isSup || (view === 'screen' && !screenChrome);
     $$('.role-switch [data-view]').forEach((b) => { b.hidden = b.dataset.view === 'student'; });
   }
 
@@ -1710,6 +1728,10 @@ ${rows}
       if (name === 'screen' && !(supToken && sup)) name = 'supervisor';
     }
     view = name;
+    if (name === 'screen') {
+      screenChrome = false;
+      if (screenChromeTimer) { clearTimeout(screenChromeTimer); screenChromeTimer = null; }
+    }
     $$('.view').forEach((v) => { v.hidden = v.id !== 'view-' + name; });
     $$('.role-switch [data-view]').forEach((b) => {
       const on = b.dataset.view === name;
@@ -1726,6 +1748,7 @@ ${rows}
       renderSupervisor();
       if (supToken) poll();
     }
+    updateNav();
     window.scrollTo(0, 0);
   }
 
@@ -1852,6 +1875,7 @@ ${rows}
         startScreenTimer();
         break;
       case 'fs': toggleFullscreen(); break;
+      case 'hide-chrome': setScreenChrome(false); break;
     }
   }
 
@@ -1859,7 +1883,21 @@ ${rows}
     $('#brand-dom').innerHTML = dominoSVG(1, 2, 'on');
 
     $$('.role-switch [data-view]').forEach((b) => b.addEventListener('click', () => showView(b.dataset.view)));
-    $('.brand').addEventListener('click', (e) => { e.preventDefault(); showView(IS_ADMIN ? 'supervisor' : 'student'); });
+    $('.brand').addEventListener('click', (e) => {
+      e.preventDefault();
+      if (view === 'screen') {
+        // 3 نقرات سريعة على الشعار تكشف/تخفي أزرار التحكم بالشاشة
+        const now = Date.now();
+        screenChromeTaps = screenChromeTaps.filter((t) => now - t < 1500);
+        screenChromeTaps.push(now);
+        if (screenChromeTaps.length >= 3) {
+          screenChromeTaps = [];
+          setScreenChrome(!screenChrome);
+        }
+        return;
+      }
+      showView(IS_ADMIN ? 'supervisor' : 'student');
+    });
 
     document.addEventListener('click', onClick);
 
