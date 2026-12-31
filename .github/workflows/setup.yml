@@ -18,8 +18,8 @@ jobs:
           for f in index.html admin.html app.js app.css qr.svg; do curl -fsSL "$base/$f" -o "$f"; done
           echo "c109e5aa62fbf97442785f3be0bbe26ad8dcc4c741137729700d0b53bd467729  index.html" | sha256sum -c -
           echo "214830fcda2c07310bcc09acd5812cccfc09e29e65e2e228327692ff44af8127  admin.html" | sha256sum -c -
-          echo "ab068d7337926e15682a124646a4904ca62bd155a5d382365578d0a0140e09f3  app.js" | sha256sum -c -
-          echo "09fad7add5a0c2810e915fdc51fd4f8cdc850249f4ca8a364e6f0172fb2aed2b  app.css" | sha256sum -c -
+          echo "b43e42ea9c8cf4952e07f78693e80f49746962326e0b4fd035441e45762783bd  app.js" | sha256sum -c -
+          echo "63aca4a7c2a5c5654a6705f9254303036cd9bb712238d5aeec775d4874a01eb2  app.css" | sha256sum -c -
           echo "2b8fd3af485fce03b4e79ce05794ab74f832ae767765eec5680501247026b30e  qr.svg" | sha256sum -c -
       - name: Commit files
         run: |
