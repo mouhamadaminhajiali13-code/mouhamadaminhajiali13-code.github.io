@@ -18,8 +18,8 @@ jobs:
           for f in index.html admin.html app.js app.css; do curl -fsSL "$base/$f" -o "$f"; done
           echo "9dafc58d6f39fedab6e958ba8eaf1dcb6f620da15771b9f0291b8b03942ea69a  index.html" | sha256sum -c -
           echo "214830fcda2c07310bcc09acd5812cccfc09e29e65e2e228327692ff44af8127  admin.html" | sha256sum -c -
-          echo "df7f8ad350d4dffd6e6abf08cdefae6d0bc4f8c07fea83b196f3eb93be06a354  app.js" | sha256sum -c -
-          echo "a485c6e1f28aaa0bc9e23ff8235a4bb26a5cba56dbebf08cb68786aad2b5adc9  app.css" | sha256sum -c -
+          echo "6a106e2e1f86e8255c51f2d6cf8ca1ca7fd7193ce200efd3af8a9c7df58edbaf  app.js" | sha256sum -c -
+          echo "4b0325965eec9fb10b7d151c9bbedf73fc88fd8e0453881315d24bc61c96d04c  app.css" | sha256sum -c -
       - name: Build QR code for the new link
         run: |
           pip install --quiet qrcode
