@@ -882,11 +882,11 @@
 
     $('#view-supervisor').innerHTML = `
       <div class="sup-head">
-        <h1 class="page-title">لوحة المشرف</h1>
-        <div class="sup-head-actions">
+        <div class="sup-head-title">
+          <h1 class="page-title">لوحة المشرف</h1>
           <button type="button" class="icon-btn sup-icon-btn" data-act="toggle-sup-nav" aria-label="أقسام لوحة المشرف" aria-controls="sup-drawer" aria-expanded="${supNavOpen ? 'true' : 'false'}" title="أقسام لوحة المشرف">☰</button>
-          <button type="button" class="icon-btn sup-icon-btn" data-act="sup-tab" data-tab="settings" aria-label="الإعدادات" title="الإعدادات">⚙️</button>
         </div>
+        <button type="button" class="icon-btn sup-icon-btn" data-act="sup-tab" data-tab="settings" aria-label="الإعدادات" title="الإعدادات">⚙️</button>
       </div>
       <p class="page-lead">هنا يُراجع كل شي قبل ما يوصل للشاشة. اعتمد إجابة، ثم افتح قسم الشاشة من القائمة ☰ وشوف كيف ظهرت.</p>
 

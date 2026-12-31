@@ -344,7 +344,7 @@ input[type="radio"] { accent-color: var(--mint); width: 17px; height: 17px; }
 /* ترويسة لوحة المشرف + القائمة الجانبية */
 .sup-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 4px 0 6px; }
 .sup-head .page-title { margin: 0; }
-.sup-head-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.sup-head-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .sup-icon-btn { width: 42px; height: 42px; display: inline-flex; align-items: center; justify-content: center; font-size: 19px; line-height: 1; border-radius: 12px; }
 .sup-drawer-backdrop { position: fixed; inset: 0; z-index: 60; background: rgba(4, 6, 12, .62); opacity: 0; visibility: hidden; transition: opacity .2s ease, visibility .2s ease; }
 .sup-drawer-backdrop.open { opacity: 1; visibility: visible; }
