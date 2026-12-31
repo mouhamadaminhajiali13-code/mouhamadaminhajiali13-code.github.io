@@ -1528,7 +1528,7 @@ ${rows}
         </div>
       </div>
       <div class="tv-join">
-        <div class="tv-qr"><img src="qr.svg" alt="رمز QR يفتح موقع دومينز يونيفرس" width="512" height="512"></div>
+        <div class="tv-qr"><img src="qr.svg?v=2" alt="رمز QR يفتح موقع دومينز يونيفرس" width="512" height="512"></div>
         <p>امسح الرمز بكاميرا هاتفك ويطلع لك الموقع مباشرة</p>
         <b class="tv-url" dir="ltr">mouhamadaminhajiali13-code.<wbr>github.io</b>
         <small>أو اكتب العنوان في متصفح الهاتف</small>
