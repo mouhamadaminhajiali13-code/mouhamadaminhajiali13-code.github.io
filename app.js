@@ -96,8 +96,11 @@
   let supDraft = { annTitle: '', annBody: '', idea: {} }; // مسودة حقول المشرف غير المنشورة (تنجى من التحديث التلقائي)
   const MISSION_DRAFT_KEY = 'du_mission_draft_v1';
   const AI_HISTORY_KEY = 'du_ai_history_v1';
+  const NOTIF_KEY = 'du_notif_seen_';
   let polling = false;
   let studentSig = '';            // بصمة آخر رسم لصفحة الطالب (لتفادي إعادة الرسم بلا داعي)
+  let notifInitFor = '';          // آخر طالب حسبنا إشعاراته
+  let notifUnreadIds = new Set(); // إشعارات غير مقروءة آخر مرة (لكشف الجديد وإظهار تنبيه)
 
   async function api(method, path, body, useSup = false) {
     const headers = { 'content-type': 'application/json' };
@@ -306,6 +309,23 @@
     toastTimer = setTimeout(() => el.classList.remove('show'), ms);
   }
 
+  // ---------- STUDENT: إشعارات ----------
+  function notifSeenKey() { return NOTIF_KEY + ME; }
+  function readNotifSeen() {
+    try { return Number(localStorage.getItem(notifSeenKey()) || 0) || 0; } catch (e) { return 0; }
+  }
+  function studentNotifications(mine) {
+    const out = [];
+    for (const x of mine) {
+      const m = mission(x.missionId);
+      const title = m ? m.title : 'مهمة';
+      if (x.state === 'approved') out.push({ id: x.id + ':ok', at: x.reviewedAt || x.at, kind: 'ok', text: `اعتُمدت إجابتك على «${title}»`, sub: `+${x.xp || 0} نقطة` });
+      if (x.state === 'rejected') out.push({ id: x.id + ':rej', at: x.reviewedAt || x.at, kind: 'bad', text: `رُفضت إجابتك على «${title}»`, sub: x.reason || '' });
+      if (x.best && x.bestAt) out.push({ id: x.id + ':best', at: x.bestAt, kind: 'gold', text: `إجابتك على «${title}» صارت اختيار المشرفين`, sub: `+${x.bestXp || 15} نقطة` });
+    }
+    return out.sort((a, b) => b.at - a.at).slice(0, 8);
+  }
+
   // ---------- STUDENT ----------
   function statusPill(sub) {
     if (sub.state === 'pending') return '<span class="pill warn">بانتظار المراجعة</span>';
@@ -496,6 +516,8 @@
   function renderStudentAuth() {
     const login = authMode === 'login';
     studentSig = '';
+    notifInitFor = '';
+    notifUnreadIds = new Set();
     const yearsOpts = YEARS.map((y) => `<option value="${y}">${y}</option>`).join('');
     $('#view-student').innerHTML = `
       <div class="auth-wrap">
@@ -527,7 +549,7 @@
     bindAuthForm(login);
   }
 
-  function renderStudent() {
+  function renderStudent(force) {
     if (!state) return;
     if (!studentToken || !state.student) { renderStudentAuth(); return; }
     const s = state.student;
@@ -550,9 +572,21 @@
       state.submissions.filter((x) => x.state === 'approved').map((x) => [x.id, x.author, x.content, x.best, x.reviewedAt || x.at]),
       state.badges.map((b) => [b.id, b.name, b.desc, b.gold]),
       state.userBadges, state.xpEvents, state.announcements, expired ? 1 : 0,
+      readNotifSeen(),
     ]);
-    if (sig === studentSig && $('#view-student .student-grid')) return;
+    if (!force && sig === studentSig && $('#view-student .student-grid')) return;
     studentSig = sig;
+
+    // إشعارات الطالب: اعتماد/رفض إجابته أو اختيار المشرفين
+    const seen = readNotifSeen();
+    const notis = studentNotifications(mine);
+    const unreadIds = new Set(notis.filter((n) => n.at > seen).map((n) => n.id));
+    if (notifInitFor === ME) {
+      const fresh = notis.filter((n) => unreadIds.has(n.id) && !notifUnreadIds.has(n.id));
+      if (fresh.length) toast(fresh[0].text + (fresh[0].sub ? ' · ' + fresh[0].sub : ''), 5000);
+    }
+    notifInitFor = ME;
+    notifUnreadIds = unreadIds;
 
     let missionHTML = '';
     if (!cur) {
@@ -600,6 +634,17 @@
         <p class="muted" style="margin:10px 0 0;font-size:12.5px">إذا شفت محتوى غير مناسب، بلّغ عنه والمشرف بيراجعه.</p>
       </section>`;
 
+    const notifCard = notis.length ? `<section class="card notif-card">
+        <div class="notif-head">
+          <h3>الإشعارات</h3>
+          ${unreadIds.size ? `<button type="button" class="link-btn" data-act="notif-read">علّم الكل كمقروء (${unreadIds.size})</button>` : ''}
+        </div>
+        <ul class="notif-list">${notis.map((n) => `<li class="${unreadIds.has(n.id) ? 'unread' : ''}">
+            <i class="notif-dot ${n.kind}"></i>
+            <div><b>${esc(n.text)}</b>${n.sub ? `<span>${esc(n.sub)}</span>` : ''}<em>${esc(fmtWhen(n.at))}</em></div>
+          </li>`).join('')}</ul>
+      </section>` : '';
+
     const anns = state.announcements || [];
     const annCard = anns.length ? `<section class="card ann-card">
         <h3>إعلانات المركز</h3>
@@ -639,6 +684,7 @@
               <p class="lv-next">${nextText}</p>
             </div>
           </section>
+          ${notifCard}
           ${annCard}
           ${missionHTML}
           ${screenCard}
@@ -1932,6 +1978,10 @@ ${rows}
         break;
       }
       case 'restore-ann': actSup('POST', `/api/announcements/${encodeURIComponent(id)}/restore`); break;
+      case 'notif-read':
+        try { localStorage.setItem(notifSeenKey(), String(Date.now())); } catch (e) { /* ignore */ }
+        renderStudent(true);
+        break;
       case 'pin-open': openPinDialog(); break;
       case 'pin-cancel': { const pd = $('#pin-dialog'); if (pd && pd.open) pd.close(); break; }
       case 'reset-pin': resetStudentPin(t.dataset.alias || ''); break;
