@@ -256,6 +256,13 @@ input[type="radio"] { accent-color: var(--mint); width: 17px; height: 17px; }
 .sub-body { margin: 0; font-size: 14.5px; color: #cbd4e4; }
 .sub-reason { margin: 8px 0 0; font-size: 13.5px; color: #ffc9c9; background: var(--red-soft); border-radius: 10px; padding: 8px 12px; }
 .sub-note { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
+.steps { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 16px; counter-reset: st; }
+.steps li { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--muted); counter-increment: st; line-height: 1.5; }
+.steps li::before { content: counter(st); flex: 0 0 auto; width: 19px; height: 19px; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--line-strong); font-family: "Space Mono", monospace; font-size: 10px; color: var(--muted); }
+.steps li.done { color: #b9c2d3; }
+.steps li.done::before { content: "✓"; background: var(--mint); border-color: var(--mint); color: #06231a; font-size: 11px; }
+.steps li.now { color: var(--text); font-weight: 600; }
+.steps li.now::before { border-color: var(--violet); color: #cfc4ff; box-shadow: 0 0 0 3px rgba(139, 108, 255, .18); }
 .stack { display: grid; gap: 10px; }
 
 .badges { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }

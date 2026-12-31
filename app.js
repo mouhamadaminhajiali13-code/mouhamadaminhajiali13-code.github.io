@@ -366,7 +366,16 @@
       </div>
       <p class="sub-body">${esc(sub.content)}</p>
       ${sub.state === 'rejected' && sub.reason ? `<p class="sub-reason"><b>سبب الرفض:</b> ${esc(sub.reason)}</p>` : ''}
-      ${sub.state === 'pending' ? '<p class="sub-note">إجابتك عند المشرف. ما تظهر على الشاشة قبل ما يعتمدها.</p>' : ''}
+      ${sub.state === 'pending' ? `<ol class="steps" aria-label="مراحل الإجابة">
+        <li class="done">أرسلت إجابتك</li>
+        <li class="now">المشرف يراجعها</li>
+        <li>تظهر على الشاشة بعد الاعتماد</li>
+      </ol>` : ''}
+      ${sub.state === 'approved' && !showTitle ? `<ol class="steps" aria-label="مراحل الإجابة">
+        <li class="done">أرسلت إجابتك</li>
+        <li class="done">اعتمدها المشرف</li>
+        <li class="done">على الشاشة</li>
+      </ol>` : ''}
     </div>`;
   }
 
