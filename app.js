@@ -402,7 +402,7 @@
     const len = Number(m.maxLen) > 0 ? Math.floor(Number(m.maxLen)) : 200;
     if (m.format === 'choice') {
       const opts = m.options.map((o) =>
-        `<label class="opt"><input type="radio" name="choice" value="${o.id}" required${redo && prev.choice === o.id ? ' checked' : ''}><span>${esc(o.label)}</span></label>`).join('');
+        `<label class="opt"><input type="radio" name="choice" value="${esc(o.id)}" required${redo && prev.choice === o.id ? ' checked' : ''}><span>${esc(o.label)}</span></label>`).join('');
       return `<form class="card answer-box" id="answer-form" novalidate>
         ${head}
         <fieldset class="opts"><legend class="sr-only">اختر قراراً</legend>${opts}</fieldset>
@@ -688,7 +688,7 @@
           <h2>${esc(cur.title)}</h2>
           <p>${esc(cur.desc)}</p>
           <div class="mt-meta">
-            <span>تغلق خلال <b data-countdown="${cur.id}"></b></span>
+            <span>تغلق خلال <b data-countdown="${esc(cur.id)}"></b></span>
             <span>${xpBase(cur)} نقطة عند الاعتماد</span>
             <span>${cur.participants ? `${cur.participants} طالب شاركوا فيها` : 'كون أول واحد يشارك'}</span>
             ${myCur ? '<span class="mt-done">قدّمت إجابتك ✓</span>' : ''}
@@ -717,7 +717,7 @@
         ${shown.length ? `<div class="stack">${shown.map((x) => `<div class="sub-card">
             <div class="sub-head"><b>${esc(x.author)}</b>${x.best ? '<span class="pill gold">اختيار المشرفين</span>' : ''}</div>
             <p class="sub-body">${esc(x.content)}</p>
-            ${x.authorId === ME ? '' : `<button type="button" class="link-btn report-link" data-act="report-open" data-id="${x.id}">إبلاغ عن هذه الإجابة</button>`}
+            ${x.authorId === ME ? '' : `<button type="button" class="link-btn report-link" data-act="report-open" data-id="${esc(x.id)}">إبلاغ عن هذه الإجابة</button>`}
           </div>`).join('')}</div>` : '<p class="muted" style="margin:0;font-size:14px">ما في إجابات معتمدة هالأسبوع بعد.</p>'}
         <p class="muted" style="margin:10px 0 0;font-size:12.5px">إذا شفت محتوى غير مناسب، بلّغ عنه والمشرف بيراجعه.</p>
       </section>`;
@@ -768,7 +768,7 @@
     }).join('');
 
     const log = state.xpEvents.slice().sort((a, b) => b.at - a.at).slice(0, 6).map((e) =>
-      `<li><span>${esc(e.label)}</span><b class="${e.amount >= 0 ? 'plus' : 'minus'}">${e.amount > 0 ? '+' : ''}${e.amount}</b></li>`).join('')
+      `<li><span>${esc(e.label)}</span><b class="${e.amount >= 0 ? 'plus' : 'minus'}">${e.amount > 0 ? '+' : ''}${esc(e.amount)}</b></li>`).join('')
       || '<li class="muted">ما في نقاط بعد.</li>';
 
     $('#view-student').innerHTML = `
@@ -785,7 +785,7 @@
             </div>
             <div class="hello-level${xpUp ? ' xp-up' : ''}">
               <div class="lv-row"><span>المستوى ${li + 1} · ${lv.name}</span><b dir="ltr">${s.xp}${nx ? ' / ' + nx.min : ''}</b></div>
-              <div class="meter" role="progressbar" aria-label="تقدم المستوى" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div>
+              <div class="meter" role="progressbar" aria-label="تقدم المستوى" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${esc(pct)}%"></i></div>
               <p class="lv-next">${nextText}</p>
             </div>
           </section>
@@ -809,7 +809,7 @@
             <h3>سجل النقاط</h3>
             <div class="week-meter">
               <div class="wm-row"><span>هذا الأسبوع</span><b dir="ltr">${wkUsed} / ${wkCap}</b></div>
-              <div class="meter wk" role="progressbar" aria-label="نقاط الأسبوع" aria-valuemin="0" aria-valuemax="${wkCap}" aria-valuenow="${wkUsed}"><i style="width:${wkPct}%"></i></div>
+              <div class="meter wk" role="progressbar" aria-label="نقاط الأسبوع" aria-valuemin="0" aria-valuemax="${wkCap}" aria-valuenow="${wkUsed}"><i style="width:${esc(wkPct)}%"></i></div>
               <p class="wm-note">${wkTxt}</p>
             </div>
             <ul class="xplog">${log}</ul>
@@ -932,8 +932,8 @@
         <p>${esc(snippet)}</p>
         <p class="report-reason"><b>السبب:</b> ${esc(r.reason)}</p>
         <div class="row">
-          <button class="btn primary" data-act="report-hide" data-id="${r.id}">احذف الإجابة من الشاشة</button>
-          <button class="btn ghost" data-act="report-dismiss" data-id="${r.id}">تجاهل الإبلاغ</button>
+          <button class="btn primary" data-act="report-hide" data-id="${esc(r.id)}">احذف الإجابة من الشاشة</button>
+          <button class="btn ghost" data-act="report-dismiss" data-id="${esc(r.id)}">تجاهل الإبلاغ</button>
         </div>
       </article>`;
     }).join('') || '<p class="muted" style="margin:10px 0 0;font-size:14px">ما في إبلاغات مفتوحة.</p>';
@@ -1038,11 +1038,11 @@
       const m = mission(sub.missionId);
       const checked = bulkSel.has(sub.id);
       return `<article class="review-card">
-        <header><label class="bulk-check"><input type="checkbox" data-bulk="${sub.id}" ${checked ? 'checked' : ''} aria-label="اختار إجابة ${esc(sub.author)}"><b>${esc(sub.author)}</b></label><span class="muted">${esc(m ? m.title : '')}${sub.choice ? ' · ' + esc(choiceLabel(m, sub.choice)) : ''}</span></header>
+        <header><label class="bulk-check"><input type="checkbox" data-bulk="${esc(sub.id)}" ${checked ? 'checked' : ''} aria-label="اختار إجابة ${esc(sub.author)}"><b>${esc(sub.author)}</b></label><span class="muted">${esc(m ? m.title : '')}${sub.choice ? ' · ' + esc(choiceLabel(m, sub.choice)) : ''}</span></header>
         <p>${esc(sub.content)}</p>
         <div class="row">
-          <button class="btn primary" data-act="approve" data-id="${sub.id}">اعتمد الإجابة</button>
-          <button class="btn ghost danger" data-act="reject" data-id="${sub.id}">ارفض</button>
+          <button class="btn primary" data-act="approve" data-id="${esc(sub.id)}">اعتمد الإجابة</button>
+          <button class="btn ghost danger" data-act="reject" data-id="${esc(sub.id)}">ارفض</button>
         </div>
       </article>`;
     }).join('') || '<p class="muted" style="margin:10px 0 0;font-size:14px">ما في إجابات بانتظار المراجعة.</p>';
@@ -1055,14 +1055,13 @@
 
     const approvedHTML = approved.map((sub) => {
       const m = mission(sub.missionId);
-      const isMine = sub.authorId === ME;
       const blocked = !sub.best && bestCount >= bestLimitMax;
       const hay = ((sub.author || '') + ' ' + (sub.content || '')).toLowerCase();
       return `<article class="review-card done ${sub.best ? 'is-best' : ''}" data-appr data-mission="${esc(sub.missionId)}" data-text="${esc(hay)}">
-        <header><b>${esc(sub.author)}</b><span class="muted">${esc(m ? m.title : '')}</span>${isMine ? '<span class="pill">إجابتك أنت</span>' : ''}</header>
+        <header><b>${esc(sub.author)}</b><span class="muted">${esc(m ? m.title : '')}</span></header>
         <p>${esc(sub.content)}</p>
         <div class="row">
-          <button class="btn ${sub.best ? 'gold' : 'ghost'}" data-act="best" data-id="${sub.id}" aria-pressed="${sub.best}" ${blocked ? 'disabled' : ''}>${sub.best ? 'اختيار المشرفين ✓' : 'اجعله اختيار المشرفين (+15)'}</button>
+          <button class="btn ${sub.best ? 'gold' : 'ghost'}" data-act="best" data-id="${esc(sub.id)}" aria-pressed="${sub.best}" ${blocked ? 'disabled' : ''}>${sub.best ? 'اختيار المشرفين ✓' : 'اجعله اختيار المشرفين (+15)'}</button>
         </div>
       </article>`;
     }).join('') || '<p class="muted" style="margin:10px 0 0;font-size:14px">ما في إجابات معتمدة.</p>';
@@ -1075,7 +1074,7 @@
         <p>${esc(sub.content)}</p>
         ${sub.reason ? `<p class="muted" style="font-size:13px">السبب: ${esc(sub.reason)}</p>` : ''}
         <div class="row">
-          <button class="btn ghost" data-act="reopen" data-id="${sub.id}">رجّع للمراجعة</button>
+          <button class="btn ghost" data-act="reopen" data-id="${esc(sub.id)}">رجّع للمراجعة</button>
         </div>
       </article>`;
     }).join('');
@@ -1083,9 +1082,9 @@
     let missionPanel;
     if (cur) {
       missionPanel = `<div class="row spread">
-        <div><b>${esc(cur.title)}</b><p class="muted">مفتوحة · تغلق خلال <span data-countdown="${cur.id}"></span></p></div>
+        <div><b>${esc(cur.title)}</b><p class="muted">مفتوحة · تغلق خلال <span data-countdown="${esc(cur.id)}"></span></p></div>
         <div class="row">
-          <button class="btn ghost" data-act="edit-mission" data-id="${cur.id}">عدّل المهمة</button>
+          <button class="btn ghost" data-act="edit-mission" data-id="${esc(cur.id)}">عدّل المهمة</button>
           <button class="btn ghost" data-act="close-mission">أغلق المهمة الآن</button>
         </div>
       </div>`;
@@ -1101,9 +1100,9 @@
         <header><b>${esc(m.title)}</b><span class="muted">مجدولة · تنفتح ${esc(fmtWhen(m.opensAt))}</span></header>
         <p>${esc(m.desc)}</p>
         <div class="row">
-          <button class="btn primary" data-act="publish-mission" data-id="${m.id}">انشر الآن</button>
-          <button class="btn ghost" data-act="edit-mission" data-id="${m.id}">عدّل</button>
-          <button class="btn ghost danger" data-act="cancel-mission" data-id="${m.id}">إلغاء الجدولة</button>
+          <button class="btn primary" data-act="publish-mission" data-id="${esc(m.id)}">انشر الآن</button>
+          <button class="btn ghost" data-act="edit-mission" data-id="${esc(m.id)}">عدّل</button>
+          <button class="btn ghost danger" data-act="cancel-mission" data-id="${esc(m.id)}">إلغاء الجدولة</button>
         </div>
       </div>`).join('') || '<p class="muted" style="margin:10px 0 0;font-size:14px">ما في مهام مجدولة.</p>';
     const oldMissions = (sup.missions || []).filter((m) => m.state === 'closed').sort((a, b) => b.closesAt - a.closesAt);
@@ -1111,8 +1110,8 @@
         <header><b>${esc(m.title)}</b><span class="muted">مغلقة · ${esc(fmtWhen(m.closesAt))}</span></header>
         <p>${esc(m.desc)}</p>
         <div class="row">
-          <button class="btn ghost" data-act="edit-mission" data-id="${m.id}">عدّل</button>
-          <button class="btn ghost danger" data-act="del-mission" data-id="${m.id}">احذف</button>
+          <button class="btn ghost" data-act="edit-mission" data-id="${esc(m.id)}">عدّل</button>
+          <button class="btn ghost danger" data-act="del-mission" data-id="${esc(m.id)}">احذف</button>
         </div>
       </div>`).join('') || '<p class="muted" style="margin:10px 0 0;font-size:14px">ما في مهام قديمة.</p>';
     missionPanel += `<p class="hint" style="margin-top:14px">المهام المجدولة</p>${scheduledHTML}<p class="hint" style="margin-top:14px">المهام القديمة</p>${oldHTML}`;
@@ -1137,13 +1136,13 @@
 
     const annHTML = sup.announcements.map((a) => `<li>
       <div><b>${esc(a.title)}</b><span>${esc(a.body)}</span></div>
-      <button class="icon-btn" data-act="edit-ann" data-id="${a.id}" aria-label="عدّل الإعلان">✏️</button>
-      <button class="icon-btn" data-act="del-ann" data-id="${a.id}" aria-label="احذف الإعلان">✕</button>
+      <button class="icon-btn" data-act="edit-ann" data-id="${esc(a.id)}" aria-label="عدّل الإعلان">✏️</button>
+      <button class="icon-btn" data-act="del-ann" data-id="${esc(a.id)}" aria-label="احذف الإعلان">✕</button>
     </li>`).join('');
 
     let annEditing = annEditId ? sup.announcements.find((a) => a.id === annEditId) : null;
     if (annEditId && !annEditing) annEditId = null;
-    const tab = (key, label, n) => `<button type="button" role="tab" class="sup-tab ${supTab === key ? 'on' : ''}" data-act="sup-tab" data-tab="${key}" aria-selected="${supTab === key ? 'true' : 'false'}">${label}${n ? `<span class="tab-badge">${n}</span>` : ''}</button>`;
+    const tab = (key, label, n) => `<button type="button" role="tab" id="sup-tab-${key}" aria-controls="sup-panel" class="sup-tab ${supTab === key ? 'on' : ''}" data-act="sup-tab" data-tab="${key}" aria-selected="${supTab === key ? 'true' : 'false'}">${label}${n ? `<span class="tab-badge">${n}</span>` : ''}</button>`;
     const topMajorTxt = sup.topMajor && sup.topMajor.major ? `${sup.topMajor.major} (${sup.topMajor.n})` : '—';
 
     $('#view-supervisor').innerHTML = `
@@ -1166,7 +1165,7 @@
       </div>
 
       <div class="sup-drawer-backdrop ${supNavOpen ? 'open' : ''}" data-act="toggle-sup-nav" aria-hidden="true"></div>
-      <aside id="sup-drawer" class="sup-drawer ${supNavOpen ? 'open' : ''}" aria-label="أقسام لوحة المشرف">
+      <aside id="sup-drawer" class="sup-drawer ${supNavOpen ? 'open' : ''}" role="dialog" aria-modal="${supNavOpen ? 'true' : 'false'}" aria-label="أقسام لوحة المشرف">
         <div class="sup-drawer-head">
           <b>أقسام لوحة المشرف</b>
           <button type="button" class="icon-btn" data-act="toggle-sup-nav" aria-label="إغلاق القائمة" title="إغلاق">✕</button>
@@ -1183,6 +1182,7 @@
         </nav>
       </aside>
 
+      <div id="sup-panel" role="tabpanel" aria-labelledby="sup-tab-${supTab}">
       ${supTab === 'review' ? `
       <section class="card panel">
         <h2>إجابات بانتظار المراجعة</h2>
@@ -1254,14 +1254,14 @@
           <summary>الإعلانات المحذوفة (${sup.deletedAnnouncements.length}) — فيك ترجّعها</summary>
           <ul class="ann-list">${sup.deletedAnnouncements.map((a) => `<li>
             <div><b>${esc(a.title)}</b><span>${esc(a.body)}</span></div>
-            <button class="btn ghost" data-act="restore-ann" data-id="${a.id}">رجّعه</button>
+            <button class="btn ghost" data-act="restore-ann" data-id="${esc(a.id)}">رجّعه</button>
           </li>`).join('')}</ul>
         </details>` : ''}
         <form id="ann-form">
           <label class="sr-only" for="ann-title">عنوان الإعلان</label>
-          <input type="text" id="ann-title" maxlength="40" placeholder="عنوان قصير" required value="${esc(annEditing ? annEditing.title : supDraft.annTitle)}">
+          <input type="text" id="ann-title" maxlength="40" placeholder="عنوان قصير" required value="${esc(supDraft.annTitle)}">
           <label class="sr-only" for="ann-body">نص الإعلان</label>
-          <textarea id="ann-body" rows="2" maxlength="160" placeholder="نص الإعلان الذي يظهر على الشاشة" required>${esc(annEditing ? annEditing.body : supDraft.annBody)}</textarea>
+          <textarea id="ann-body" rows="2" maxlength="160" placeholder="نص الإعلان الذي يظهر على الشاشة" required>${esc(supDraft.annBody)}</textarea>
           <div class="row">
             <button class="btn primary" type="submit">${annEditing ? 'احفظ التعديل' : 'أضف إعلاناً'}</button>
             ${annEditing ? '<button class="btn ghost" type="button" data-act="cancel-ann-edit">إلغاء التعديل</button>' : ''}
@@ -1326,9 +1326,9 @@
         <p class="hint">سقف النقاط الأسبوعي للطالب، وعدد «اختيارات المشرفين» المسموحة في الأسبوع.</p>
         <form id="sup-caps-form" class="pw-form" novalidate>
           <label class="lbl" for="sup-cap">سقف النقاط الأسبوعي</label>
-          <input type="number" id="sup-cap" min="10" max="1000" step="10" required value="${state.weeklyCap || 100}" placeholder="سقف النقاط الأسبوعي">
+          <input type="number" id="sup-cap" min="10" max="1000" step="10" required value="${esc(state.weeklyCap || 100)}" placeholder="سقف النقاط الأسبوعي">
           <label class="lbl" for="sup-best">عدد اختيارات المشرفين</label>
-          <input type="number" id="sup-best" min="1" max="20" step="1" required value="${bestLimit}" placeholder="عدد اختيارات المشرفين">
+          <input type="number" id="sup-best" min="1" max="20" step="1" required value="${esc(bestLimit)}" placeholder="عدد اختيارات المشرفين">
           <button class="btn primary" type="submit">احفظ الحدود</button>
         </form>
       </section>
@@ -1354,6 +1354,7 @@
           <button class="btn ghost danger" data-act="reset">أعد ضبط النموذج</button>
         </div>
       </section>` : ''}
+      </div>
 
       <div class="sup-foot">
         <span>نموذج تجريبي: البيانات محفوظة على السيرفر وتشترك بين كل الأجهزة. الطالب يدخل باسم مستعار ورمز سري، والمشرف بكلمة سر.</span>
@@ -1362,8 +1363,8 @@
     // حفظ مسودات حقول المشرف أولاً بأول حتى ما يمسحها التحديث التلقائي
     const annTitleEl = $('#ann-title');
     const annBodyEl = $('#ann-body');
-    if (annTitleEl) annTitleEl.addEventListener('input', () => { if (!annEditId) supDraft.annTitle = annTitleEl.value; });
-    if (annBodyEl) annBodyEl.addEventListener('input', () => { if (!annEditId) supDraft.annBody = annBodyEl.value; });
+    if (annTitleEl) annTitleEl.addEventListener('input', () => { supDraft.annTitle = annTitleEl.value; });
+    if (annBodyEl) annBodyEl.addEventListener('input', () => { supDraft.annBody = annBodyEl.value; });
     $$('[data-idea-reply]').forEach((inp) => {
       const card = inp.closest('[data-idea]');
       const iid = card ? card.dataset.idea : '';
@@ -1529,7 +1530,7 @@
         const ok = editId
           ? await actSup('POST', `/api/missions/${encodeURIComponent(editId)}`, payload)
           : await actSup('POST', '/api/missions', payload);
-        if (ok) { clearMissionDraft(); missionEditId = null; supDraft = { annTitle: '', annBody: '', idea: {} }; renderAll(); }
+        if (ok) { clearMissionDraft(); missionEditId = null; renderAll(); }
         else if (btn) btn.disabled = false;
       });
     }
@@ -1789,7 +1790,7 @@ ${rows}
         <h2 class="tv-h">${esc(m.title)}</h2>
         <p class="tv-p">${esc(m.desc)}</p>
         <div class="tv-meta">
-          <span class="tv-chip">تغلق خلال <b data-countdown="${m.id}"></b></span>
+          <span class="tv-chip">تغلق خلال <b data-countdown="${esc(m.id)}"></b></span>
           <span class="tv-chip mint">${xpBase(m)} نقطة</span>
         </div>
       </div>
@@ -1840,7 +1841,7 @@ ${rows}
     }
     const rows = m.results.map((r, i) => `<div class="res-row ${i === 0 ? 'first' : ''}">
       <div class="res-top"><span>${esc(r.label)}</span><b dir="ltr">${r.pct}%</b></div>
-      <div class="res-bar"><i style="width:${r.pct}%"></i></div>
+      <div class="res-bar"><i style="width:${esc(r.pct)}%"></i></div>
     </div>`).join('');
     return `<div style="width:100%">
       <p class="tv-kicker">نتائج المهمة السابقة</p>
@@ -2078,10 +2079,16 @@ ${rows}
       case 'close-mission': closeMission(); break;
       case 'open-mission': openMission(); break;
       case 'save-idea': saveIdea(id); break;
-      case 'toggle-sup-nav':
+      case 'toggle-sup-nav': {
+        const wasOpen = supNavOpen;
         supNavOpen = !supNavOpen;
         renderSupervisor();
+        if (wasOpen) {
+          const btn = $('#view-supervisor [data-act="toggle-sup-nav"][aria-controls="sup-drawer"]');
+          if (btn) btn.focus();
+        }
         break;
+      }
       case 'sup-tab':
         supTab = t.dataset.tab || 'review';
         supNavOpen = false;
@@ -2129,13 +2136,18 @@ ${rows}
       case 'reopen':
         actSup('POST', `/api/submissions/${encodeURIComponent(id)}/reopen`);
         break;
-      case 'edit-ann':
+      case 'edit-ann': {
         annEditId = id;
+        const a = sup && sup.announcements ? sup.announcements.find((x) => x.id === id) : null;
+        supDraft.annTitle = a ? a.title : '';
+        supDraft.annBody = a ? a.body : '';
         renderSupervisor();
         { const p = $('#ann-panel'); if (p) p.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
         break;
+      }
       case 'cancel-ann-edit':
         annEditId = null;
+        supDraft.annTitle = ''; supDraft.annBody = '';
         renderSupervisor();
         break;
       case 'logout-all':
@@ -2203,6 +2215,27 @@ ${rows}
     });
 
     document.addEventListener('click', onClick);
+    document.addEventListener('keydown', (e) => {
+      if (!IS_ADMIN || !supNavOpen) return;
+      if (e.key === 'Escape') {
+        supNavOpen = false;
+        if (view === 'supervisor' && state) {
+          renderSupervisor();
+          const btn = $('#view-supervisor [data-act="toggle-sup-nav"][aria-controls="sup-drawer"]');
+          if (btn) btn.focus();
+        }
+        return;
+      }
+      if (e.key === 'Tab' && view === 'supervisor') {
+        const drawer = $('#sup-drawer');
+        if (!drawer) return;
+        const f = $$('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])', drawer);
+        if (!f.length) return;
+        const first = f[0], last = f[f.length - 1], active = document.activeElement;
+        if (e.shiftKey && (active === first || !drawer.contains(active))) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && (active === last || !drawer.contains(active))) { e.preventDefault(); first.focus(); }
+      }
+    });
 
     const dialog = $('#reject-dialog');
     dialog.addEventListener('click', (e) => {
