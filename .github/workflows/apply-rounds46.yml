@@ -1,0 +1,28 @@
+name: apply-rounds46
+
+on:
+  push:
+    paths:
+      - .github/rounds46.patch.gz.b64
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply round 4 and 6 app.js fixes
+        run: |
+          set -e
+          if [ ! -f .github/rounds46.patch.gz.b64 ]; then echo "nothing to do"; exit 0; fi
+          base64 -d .github/rounds46.patch.gz.b64 | gunzip > /tmp/rounds46.patch
+          git apply /tmp/rounds46.patch
+          echo "036d95b05f9fb536a29a385059dcbc24f0f77def7536b891b85fd680c36f475a  app.js" | sha256sum -c -
+          rm -f .github/rounds46.patch.gz.b64 .github/workflows/apply-rounds46.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Round 4 and 6 fixes: escape dynamic attributes, supervisor drawer Escape and Tab trap, keep announcement draft"
+          git push
