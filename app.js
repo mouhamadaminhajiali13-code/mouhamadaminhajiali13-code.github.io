@@ -44,13 +44,21 @@
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // تنظيف مدخلات النماذج: حذف محارف التحكم والمحارف الخفية (اتجاه النص) وتحديد الطول
+  const clean = (s, max = 0) => {
+    let v = String(s == null ? '' : s)
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g, '')
+      .trim();
+    if (max > 0) v = v.slice(0, max);
+    return v;
+  };
   const uid = () => 'x' + Math.random().toString(36).slice(2, 8);
   const pad = (n) => String(n).padStart(2, '0');
 
   function dominoSVG(a, b = 0, cls = '') {
     const dots = (n, y0) => (PIPS[n] || []).map(([x, y]) =>
       `<circle cx="${(4 + x * 32).toFixed(1)}" cy="${(y0 + y * 26).toFixed(1)}" r="3.1"/>`).join('');
-    return `<svg class="dom ${cls}" viewBox="0 0 40 64" aria-hidden="true">` +
+    return `<svg class="dom ${esc(cls)}" viewBox="0 0 40 64" aria-hidden="true">` +
       `<rect x="2" y="2" width="36" height="60" rx="7"/>` +
       `<line x1="7" y1="32" x2="33" y2="32"/>` +
       `<g>${dots(a, 4)}${dots(b, 34)}</g></svg>`;
@@ -119,7 +127,7 @@
   function clearStudentSession() {
     studentToken = '';
     authMode = 'login';
-    try { localStorage.removeItem(TOKEN_KEY); } catch (e) { /* ignore */ }
+    try { sessionStorage.removeItem(TOKEN_KEY); localStorage.removeItem(TOKEN_KEY); } catch (e) { /* ignore */ }
   }
 
   function clearSupSession() {
@@ -462,7 +470,7 @@
       const btn = form.querySelector('button[type="submit"]');
       if (btn) btn.disabled = true;
       const ok = await act('POST', '/api/submissions', {
-        missionId: cur.id, content: ta.value.trim(), choice: choiceEl ? choiceEl.value : null,
+        missionId: cur.id, content: clean(ta.value), choice: choiceEl ? choiceEl.value : null,
       });
       if (ok) clearAnswerDraft();
       else if (btn) btn.disabled = false;
@@ -552,11 +560,12 @@
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       clearFieldErrs(form);
-      const alias = form.alias.value.trim();
+      const alias = clean(form.alias.value, 20);
       const pin = form.pin.value.trim();
       if (alias.length < 2 || alias.length > 20) { setFieldErr(form, 'alias', 'الاسم المستعار لازم يكون بين حرفين و20 حرفاً.'); fieldErrFocus(form, 'alias'); return; }
+      let major = '';
       if (!login) {
-        const major = form.major.value.trim();
+        major = clean(form.major.value, 30);
         if (major.length < 2 || major.length > 30) { setFieldErr(form, 'major', 'اكتب تخصصك (حرفين على الأقل).'); fieldErrFocus(form, 'major'); return; }
       }
       if (!/^\d{4,6}$/.test(pin)) { setFieldErr(form, 'pin', 'الرمز لازم يكون من 4 إلى 6 أرقام.'); fieldErrFocus(form, 'pin'); return; }
@@ -564,7 +573,7 @@
       if (!login) {
         const pin2 = form.pin2.value.trim();
         if (pin2 !== pin) { setFieldErr(form, 'pin2', 'الرمزين مش متطابقين.'); fieldErrFocus(form, 'pin2'); return; }
-        body.major = form.major.value.trim();
+        body.major = major;
         body.year = form.year.value;
       }
       const btn = form.querySelector('button[type="submit"]');
@@ -572,7 +581,7 @@
       try {
         const r = await api('POST', login ? '/api/auth/login' : '/api/auth/register', body);
         studentToken = r.token;
-        try { localStorage.setItem(TOKEN_KEY, studentToken); localStorage.setItem('du_last_alias', r.student.alias); } catch (e) { /* ignore */ }
+        try { sessionStorage.setItem(TOKEN_KEY, studentToken); localStorage.setItem('du_last_alias', clean(r.student.alias, 20)); } catch (e) { /* ignore */ }
         pendingState = null;
         if (r.state) applyState(r.state); else await loadPublic();
         toast(login ? `أهلاً ${r.student.alias}` : `أهلاً ${r.student.alias}. حسابك جاهز، احفظ اسمك ورمزك للدخول من هاتف ثاني.`);
@@ -1374,8 +1383,8 @@
     if (annForm) {
       annForm.addEventListener('submit', (e) => {
         e.preventDefault();
-        const title = $('#ann-title').value.trim();
-        const body = $('#ann-body').value.trim();
+        const title = clean($('#ann-title').value, 40);
+        const body = clean($('#ann-body').value, 160);
         if (!title || !body) return;
         const editId = annEditId;
         annEditId = null;
@@ -1465,7 +1474,7 @@
         aiBtn.addEventListener('click', async () => {
           if (aiBtn.disabled) return;
           const topicEl = $('#ms-topic');
-          const topic = topicEl ? topicEl.value.trim() : '';
+          const topic = topicEl ? clean(topicEl.value, 120) : '';
           const subject = ($('#ms-subject') || {}).value || '';
           const level = ($('#ms-level') || {}).value || '';
           const old = aiBtn.textContent;
@@ -1500,13 +1509,13 @@
       }
       msForm.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const title = $('#ms-title').value.trim();
-        const desc = $('#ms-desc').value.trim();
+        const title = clean($('#ms-title').value, 60);
+        const desc = clean($('#ms-desc').value, 400);
         if (title.length < 3) { toast('اكتب عنواناً للمهمة.'); return; }
         if (desc.length < 5) { toast('اكتب وصفاً للمهمة.'); return; }
         const payload = { title, desc, type: $('#ms-type').value, difficulty: Number($('#ms-diff').value), format: fmtEl.value };
         if (fmtEl.value === 'choice') {
-          const opts = $$('.ms-opt', msForm).map((i) => i.value.trim()).filter(Boolean);
+          const opts = $$('.ms-opt', msForm).map((i) => clean(i.value, 40)).filter(Boolean);
           if (opts.length < 2) { toast('اكتب خيارين على الأقل.'); return; }
           payload.options = opts;
         } else {
@@ -1638,7 +1647,7 @@
     rejectId = null;
     bulkRejectIds = [];
     if (dialog.returnValue !== 'confirm') return;
-    const reason = $('#reject-reason').value.trim();
+    const reason = clean($('#reject-reason').value, 160);
     if (ids.length) {
       const label = $('#reject-name');
       (async () => {
@@ -1679,7 +1688,7 @@
     const id = reportId;
     reportId = null;
     if (dialog.returnValue !== 'confirm' || !id) return;
-    const reason = $('#report-reason').value.trim();
+    const reason = clean($('#report-reason').value, 160);
     if (reason.length < 3) { toast('اكتب سبب الإبلاغ أو اختار سبباً من القائمة.'); return; }
     act('POST', '/api/reports', { refId: id, reason });
   }
@@ -1699,7 +1708,7 @@
     if (!card) return;
     actSup('POST', `/api/ideas/${encodeURIComponent(id)}`, {
       status: card.querySelector('[data-idea-status]').value,
-      reply: card.querySelector('[data-idea-reply]').value.trim(),
+      reply: clean(card.querySelector('[data-idea-reply]').value, 140),
     }).then((ok) => { if (ok) delete supDraft.idea[id]; });
   }
 
@@ -1863,7 +1872,7 @@ ${rows}
       <p class="tv-kicker">${esc(it.week)}</p>
       <p class="tv-quote">«${esc(it.text)}»</p>
       <p class="tv-who">اقترحها: ${esc(it.author)}</p>
-      <span class="tv-status ${it.status}">${label}</span>
+      <span class="tv-status ${esc(it.status)}">${label}</span>
       ${it.reply ? `<div class="tv-reply"><b>رد المركز</b>${esc(it.reply)}</div>` : ''}
     </div>`;
   }
@@ -2257,7 +2266,8 @@ ${rows}
     { const pf = $('#pin-form'); if (pf) { pf.addEventListener('submit', submitPinChange); $$('input', pf).forEach((inp) => inp.addEventListener('input', () => setFieldErr(pf, inp.name, ''))); } }
     $('#view-student').innerHTML = '<div class="card"><p class="muted" style="margin:0">جاري تحميل البيانات…</p></div>';
 
-    try { studentToken = IS_ADMIN ? '' : (localStorage.getItem(TOKEN_KEY) || ''); } catch (e) { /* ignore */ }
+    try { localStorage.removeItem(TOKEN_KEY); } catch (e) { /* ignore */ }
+    try { studentToken = IS_ADMIN ? '' : (sessionStorage.getItem(TOKEN_KEY) || ''); } catch (e) { /* ignore */ }
     if (!IS_ADMIN) draft = readAnswerDraft();
     try { supToken = sessionStorage.getItem(SUP_KEY) || ''; } catch (e) { /* ignore */ }
     if (!IS_ADMIN) supToken = '';
